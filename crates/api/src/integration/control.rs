@@ -65,6 +65,9 @@ pub struct CommandRequest {
     #[serde(default)]
     command: String,
     value: Option<f64>,
+    /// Required for `sentry_off`. Turning Sentry off is not implied by the command name.
+    #[serde(default)]
+    confirm: bool,
 }
 
 /// A command as the Dashboard's own handler takes it.
@@ -129,6 +132,12 @@ pub async fn command(State(state): State<AppState>, body: Result<Json<CommandReq
         Ok(plan) => plan,
         Err(message) => return error(StatusCode::BAD_REQUEST, &message),
     };
+    if matches!(plan, Plan::Sentry { verb: "sentry-off" }) && !request.confirm {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "Turning Sentry off needs {\"command\":\"sentry_off\",\"confirm\":true}.",
+        );
+    }
     // Read where it is used: a permission turned off in Settings holds from
     // the next command, with no restart.
     let controls = tokio::task::spawn_blocking(|| {
@@ -217,7 +226,7 @@ mod tests {
     use super::*;
 
     fn request(command: &str, value: Option<f64>) -> CommandRequest {
-        CommandRequest { command: command.into(), value }
+        CommandRequest { command: command.into(), value, confirm: false }
     }
 
     #[test]

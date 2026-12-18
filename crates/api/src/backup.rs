@@ -29,6 +29,8 @@ const SSH_RSA_PUBLIC_KEY: &str = "/root/.ssh/id_rsa.pub";
 const RCLONE_CONFIG: &str = "/root/.config/rclone/rclone.conf";
 const BLE_PRIVATE_KEY: &str = "/root/.ble/key_private.pem";
 const BLE_PUBLIC_KEY: &str = "/root/.ble/key_public.pem";
+/// Root-only copy of the BLE key. Archive, SSD, and downloaded backups omit it.
+const BLE_SECRET_BACKUP: &str = "/root/.sentryusb/ble-key-backup.json";
 const NOTIFICATION_CREDS: &str = "/root/.sentryusb/notification-credentials.json";
 
 /// Read the Ed25519 keypair if present, otherwise RSA.
@@ -170,6 +172,49 @@ fn write_last_hash(hash: &str) {
         let _ = std::fs::create_dir_all(dir);
     }
     let _ = std::fs::write(LAST_HASH_FILE, format!("{}\n", hash));
+}
+
+fn without_ble_keys(mut data: BackupData) -> BackupData {
+    data.ble_private_key.clear();
+    data.ble_public_key.clear();
+    data
+}
+
+/// The key stays on the Pi, mode 0600, and is not part of a box or download copy.
+fn write_ble_secret(data: &BackupData) {
+    if data.ble_private_key.is_empty() {
+        return;
+    }
+    let dir = Path::new(BLE_SECRET_BACKUP).parent().unwrap_or(Path::new("/root/.sentryusb"));
+    if std::fs::create_dir_all(dir).is_err() {
+        warn!("[backup] could not create the BLE key secret directory");
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let body = serde_json::json!({
+        "ble_private_key": data.ble_private_key,
+        "ble_public_key": data.ble_public_key,
+    });
+    let Ok(text) = serde_json::to_string(&body) else { return };
+    match write_with_mode(BLE_SECRET_BACKUP, &text, 0o600) {
+        Ok(()) => info!("[backup] Wrote the BLE key to the root-only secret file"),
+        Err(e) => warn!("[backup] could not write the BLE key secret: {e}"),
+    }
+}
+
+fn strip_ble_keys_json(bytes: &[u8]) -> Vec<u8> {
+    let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return Vec::new();
+    };
+    if let Some(obj) = value.as_object_mut() {
+        obj.remove("ble_private_key");
+        obj.remove("ble_public_key");
+    }
+    serde_json::to_vec_pretty(&value).unwrap_or_default()
 }
 
 fn write_backup_to_dir(dir: &str, data: &BackupData) -> Result<(), String> {
@@ -587,6 +632,8 @@ pub async fn create_backup(
     // bypass the gate. Failure does not block the config backup.
     data.drive_data_included = ship_drive_data_gated(&s, &location, &data.date, force).await;
     let current_hash = compute_backup_hash(&data);
+    write_ble_secret(&data);
+    let data = without_ble_keys(data);
     if !force && current_hash == read_last_hash() && !current_hash.is_empty() {
         let short = &current_hash[..12.min(current_hash.len())];
         info!("[backup] Skipped config backup — no changes detected (hash {})", short);
@@ -755,6 +802,10 @@ pub async fn get_backup(
     for dir in [ARCHIVE_BACKUP_DIR, LOCAL_BACKUP_DIR] {
         let path = format!("{}/{}", dir.trim_end_matches('/'), filename);
         if let Ok(data) = std::fs::read(&path) {
+            let data = strip_ble_keys_json(&data);
+            if data.is_empty() {
+                return crate::json_error(StatusCode::INTERNAL_SERVER_ERROR, "backup could not be read").into_response();
+            }
             let mut r = axum::response::Response::new(axum::body::Body::from(data));
             r.headers_mut()
                 .insert("content-type", "application/json".parse().unwrap());

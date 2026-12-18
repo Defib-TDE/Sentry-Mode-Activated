@@ -69,6 +69,8 @@ interface CarStatusCardProps {
   latestDriveEnd: string | null
   // Undefined tire history hides the expand affordance.
   tireHistory?: TireHistoryResponse
+  /** Load the full tire series the first time the chart is opened. */
+  onExpandTires?: () => void
   useFahrenheit: boolean
   metric: boolean
   // Null charge status hides the battery expand affordance.
@@ -160,6 +162,7 @@ export function CarStatusCard({
   bleHealth,
   latestDriveEnd,
   tireHistory,
+  onExpandTires,
   useFahrenheit,
   metric,
   currentCharge,
@@ -337,7 +340,11 @@ export function CarStatusCard({
           value={tireStatus.label}
           valueClass={tireStatus.color}
           stale={tireStale}
-          onClick={haveTireData ? () => setTiresOpen((o) => !o) : undefined}
+          onClick={haveTireData ? () => setTiresOpen((o) => {
+            const next = !o
+            if (next) onExpandTires?.()
+            return next
+          }) : undefined}
           trailing={
             haveTireData ? (
               tiresOpen ? (
@@ -409,15 +416,21 @@ export function CarStatusCard({
           <div className="mb-2 text-[11px] uppercase tracking-wider text-slate-500">
             Tire pressure · Last {tireHistory.days} days
           </div>
-          <Suspense
-            fallback={
-              <div className="flex h-72 items-center justify-center text-sm text-slate-500">
-                Loading tire history…
-              </div>
-            }
-          >
-            <TirePressureCard data={tireHistory} chartOnly />
-          </Suspense>
+          {tireHistory.summary ? (
+            <div className="flex h-72 items-center justify-center text-sm text-slate-500">
+              Loading tire history…
+            </div>
+          ) : (
+            <Suspense
+              fallback={
+                <div className="flex h-72 items-center justify-center text-sm text-slate-500">
+                  Loading tire history…
+                </div>
+              }
+            >
+              <TirePressureCard data={tireHistory} chartOnly />
+            </Suspense>
+          )}
         </div>
       )}
     </div>

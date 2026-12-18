@@ -96,6 +96,10 @@ interface ClipPlayerProps {
   metric: boolean
   /** Download the clip's folder; absent for clips that have none of their own. */
   onDownload?: () => void
+  /** Recent footage: zip every camera of the minute on screen. */
+  onDownloadMinute?: (stamp: string) => void
+  /** Recent footage: zip every camera file in that hour. */
+  onDownloadHour?: (stamp: string) => void
   /** The clip browser, which floats over the cameras. */
   panel: ReactNode
   /** Called when playback starts, so the clip browser can get out of the way. */
@@ -108,7 +112,7 @@ interface ClipPlayerProps {
 // The player for one clip: the cameras filling the space at their true
 // shape, cards floating over them, and one row of controls underneath.
 // Mounted afresh for each clip.
-export default function ClipPlayer({ clip, clipSets, metric, onDownload, panel, onPlay, archiving = null, onDismissArchiving }: ClipPlayerProps) {
+export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownloadMinute, onDownloadHour, panel, onPlay, archiving = null, onDismissArchiving }: ClipPlayerProps) {
   const hasPillars = useMemo(
     () => clipSets.some((set) => "left_pillar" in set.cameras || "right_pillar" in set.cameras),
     [clipSets],
@@ -288,7 +292,8 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, panel, 
         eventGlobal={eventGlobal}
         eventTitle={eventTitle}
         onJumpToEvent={jumpToEvent}
-        onDownload={onDownload}
+        onDownload={onDownload ?? (onDownloadMinute ? () => onDownloadMinute(currentSet?.timestamp ?? "") : undefined)}
+        onDownloadHour={onDownloadHour ? () => onDownloadHour(currentSet?.timestamp ?? "") : undefined}
         fullscreen={fullscreen}
         onFullscreen={toggleFullscreen}
       />

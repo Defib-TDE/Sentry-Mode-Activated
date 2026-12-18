@@ -157,6 +157,7 @@ export default function Dashboard() {
   // The card stays unmounted until points.length > 0, so vendor-charts
   // never loads for users without Tesla BLE telemetry.
   const [tireHistory, setTireHistory] = useState<TireHistoryResponse | null>(null)
+  const [tiresWanted, setTiresWanted] = useState(false)
   // Latest BLE-derived car-state snapshot for the CarStatusCard.
   // Polled at 30s — the BLE sampler itself runs once a minute while
   // parked + awake, so anything faster on the UI side is wasted.
@@ -167,6 +168,18 @@ export default function Dashboard() {
   const [currentCharge, setCurrentCharge] = useState<CurrentCharge | null>(null)
   const latestDriveEnd = driveStats?.latest_drive_end ?? null
   const [activeChimeName, setActiveChimeName] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!tiresWanted) return
+    let cancel = false
+    fetch("/api/telemetry/tire-history?days=30")
+      .then((r) => (r.ok ? r.json() : { points: [], days: 30 }))
+      .then((d: TireHistoryResponse) => {
+        if (!cancel) setTireHistory({ points: d.points ?? [], days: d.days ?? 30, summary: false, count: d.count })
+      })
+      .catch(() => {})
+    return () => { cancel = true }
+  }, [tiresWanted])
 
   const updateInfo = useUpdateAvailable()
   const wifiFirmware = useWifiFirmware()
@@ -260,14 +273,12 @@ export default function Dashboard() {
       })
       .catch(() => {})
 
-    // Tire history: probe once at mount. The card only mounts (and
-    // pulls in recharts) when the response has samples. Empty
-    // response = the user hasn't paired BLE telemetry; we just hide
-    // the card to keep the dashboard clean.
-    pollFetch("/api/telemetry/tire-history?days=30")
-      .then((r) => (r.ok ? r.json() : { points: [], days: 30 }))
-      .then((d: TireHistoryResponse) => { if (mounted) setTireHistory(d) })
-      .catch(() => { if (mounted) setTireHistory({ points: [], days: 30 }) })
+    // A count and the newest sample decide whether the tire card exists.
+    // The 30-day series loads only when the card is opened.
+    pollFetch("/api/telemetry/tire-history?days=30&summary=1")
+      .then((r) => (r.ok ? r.json() : { points: [], days: 30, summary: true }))
+      .then((d: TireHistoryResponse) => { if (mounted) setTireHistory({ points: d.points ?? [], days: d.days ?? 30, summary: true, count: d.count }) })
+      .catch(() => { if (mounted) setTireHistory({ points: [], days: 30, summary: true }) })
 
     // Latest BLE sample drives the CarStatusCard's battery + temps +
     // tire-health summary. Hide-on-error since this is purely an
@@ -353,14 +364,11 @@ export default function Dashboard() {
       if (!document.hidden) fetchActiveChime()
     }, 300_000)
 
-    // Status drives the live-tile values (CPU, mem, temp). 2s is fast
-    // enough that a glance still feels real-time and halves the
-    // server hits vs the previous 1s cadence. The uptime tile uses a
-    // separate local 1s interval below so the seconds counter still
-    // advances smoothly between server polls.
+    // Status drives the live tiles. 5s is enough for a glance, and the
+    // uptime tile keeps its own local 1s tick between polls.
     const statusInterval = setInterval(() => {
       if (!document.hidden) fetchStatus()
-    }, 2000)
+    }, 5000)
     const statsInterval = setInterval(() => {
       if (!document.hidden) fetchDriveStats()
     }, 5000)
@@ -586,6 +594,7 @@ export default function Dashboard() {
           bleHealth={bleHealth}
           latestDriveEnd={latestDriveEnd}
           tireHistory={tireHistory ?? undefined}
+          onExpandTires={() => setTiresWanted(true)}
           useFahrenheit={useFahrenheit}
           metric={metric}
           currentCharge={currentCharge}

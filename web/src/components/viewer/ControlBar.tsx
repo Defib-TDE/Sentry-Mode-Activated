@@ -185,6 +185,7 @@ interface ControlBarProps {
   eventTitle: string
   onJumpToEvent: () => void
   onDownload?: () => void
+  onDownloadHour?: () => void
   fullscreen: boolean
   onFullscreen: () => void
 }
@@ -192,7 +193,7 @@ interface ControlBarProps {
 // One slim row of controls, like Sentry Studio's. On a narrow player the
 // timeline and the clip time take a line each above the buttons.
 export default function ControlBar({
-  player, stamp, stamps, cameraCount, eventGlobal, eventTitle, onJumpToEvent, onDownload, fullscreen, onFullscreen,
+  player, stamp, stamps, cameraCount, eventGlobal, eventTitle, onJumpToEvent, onDownload, onDownloadHour, fullscreen, onFullscreen,
 }: ControlBarProps) {
   const { clock, before, total, durations, playing, speed } = player
   const allCameras = player.active.size >= cameraCount
@@ -290,8 +291,13 @@ export default function ControlBar({
         )}
 
         {onDownload && (
-          <button onClick={onDownload} className={iconButton} title="Download this clip's folder" aria-label="Download this clip's folder">
+          <button onClick={onDownload} className={iconButton} title={onDownloadHour ? "Download this minute, all cameras" : "Download this clip's folder"} aria-label={onDownloadHour ? "Download this minute" : "Download this clip's folder"}>
             <DownloadIcon className="h-4 w-4" />
+          </button>
+        )}
+        {onDownloadHour && (
+          <button onClick={onDownloadHour} className={cn(iconButton, "text-[11px] font-medium")} title="Download this hour, all cameras" aria-label="Download this hour">
+            1h
           </button>
         )}
 

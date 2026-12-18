@@ -16,6 +16,11 @@ pub struct ClipParams {
     category: Option<String>,
     limit: Option<usize>,
     before: Option<String>,
+    /// `1` returns day summaries without file names. The viewer asks for one
+    /// day when that day is opened.
+    summary: Option<String>,
+    /// One dated folder (`YYYY-MM-DD` or an event folder). Returns its files.
+    day: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -25,6 +30,15 @@ struct ClipEntry {
     files: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     event: Option<EventMeta>,
+    /// Distinct one-minute clips in this folder. Set on a summary row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    minutes: Option<u32>,
+    /// Sentry event folders whose name starts with this day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sentry: Option<u32>,
+    /// Saved event folders whose name starts with this day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    saved: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -68,12 +82,85 @@ fn enumerate_event_dirs(base: &Path) -> Vec<String> {
     dirs
 }
 
+/// A clip folder name the viewer may ask for. Dates and event timestamps only.
+fn safe_clip_dir(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+const CAMERA_SUFFIXES: &[&str] = &[
+    "-front.mp4",
+    "-back.mp4",
+    "-left_repeater.mp4",
+    "-right_repeater.mp4",
+    "-left_pillar.mp4",
+    "-right_pillar.mp4",
+];
+
+/// `2026-12-16_14-30-00` from `2026-12-16_14-30-00-left_repeater.mp4`.
+fn clip_stamp(name: &str) -> Option<&str> {
+    CAMERA_SUFFIXES
+        .iter()
+        .find_map(|suffix| name.strip_suffix(suffix))
+        .filter(|stamp| stamp.len() >= 19)
+}
+
+fn clip_minutes(files: &[String]) -> u32 {
+    let mut stamps = std::collections::HashSet::new();
+    for name in files {
+        if let Some(stamp) = clip_stamp(name) {
+            stamps.insert(stamp);
+        }
+    }
+    stamps.len() as u32
+}
+
+/// Count event folders by the `YYYY-MM-DD` they start with.
+fn event_counts_by_day(teslacam_dir: &Path, category: &str) -> std::collections::HashMap<String, u32> {
+    let mut counts = std::collections::HashMap::new();
+    let Ok(entries) = std::fs::read_dir(teslacam_dir.join(category)) else {
+        return counts;
+    };
+    for entry in entries.flatten() {
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.len() >= 10 && name.as_bytes().get(4) == Some(&b'-') && name.as_bytes().get(7) == Some(&b'-') {
+            *counts.entry(name[..10].to_string()).or_insert(0) += 1;
+        }
+    }
+    counts
+}
+
+fn mp4_names(dir: &Path) -> Vec<String> {
+    let mut files = Vec::new();
+    if let Ok(items) = std::fs::read_dir(dir) {
+        for item in items.flatten() {
+            let name = item.file_name().to_string_lossy().to_string();
+            if name.ends_with(".mp4") {
+                files.push(name);
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
 /// Build Viewer JSON for one category of dated clip folders.
+///
+/// `summary` omits file names (a Recent day can hold thousands) and adds
+/// minutes plus Sentry/Saved counts. `day` returns that one folder's files.
 fn list_clips_in(
     teslacam_dir: &Path,
     category: &str,
     limit: usize,
     before: Option<&str>,
+    day: Option<&str>,
+    summary: bool,
 ) -> serde_json::Value {
     let base = teslacam_dir.join(category);
     if !base.exists() {
@@ -85,35 +172,52 @@ fn list_clips_in(
     }
 
     let mut event_dirs = enumerate_event_dirs(&base);
-    if let Some(before) = before {
+    if let Some(day) = day {
+        event_dirs.retain(|d| d == day);
+    } else if let Some(before) = before {
         event_dirs.retain(|d| d.as_str() < before);
     }
-    let has_more = event_dirs.len() > limit;
-    event_dirs.truncate(limit);
+    let has_more = day.is_none() && event_dirs.len() > limit;
+    if day.is_none() {
+        event_dirs.truncate(limit);
+    }
+
+    let (sentry_days, saved_days) = if summary {
+        (
+            event_counts_by_day(teslacam_dir, "SentryClips"),
+            event_counts_by_day(teslacam_dir, "SavedClips"),
+        )
+    } else {
+        (std::collections::HashMap::new(), std::collections::HashMap::new())
+    };
 
     let mut entries = Vec::with_capacity(event_dirs.len());
     for dir_name in event_dirs {
         let dir_path = base.join(&dir_name);
-        let mut files = Vec::new();
-        if let Ok(items) = std::fs::read_dir(&dir_path) {
-            for item in items.flatten() {
-                let name = item.file_name().to_string_lossy().to_string();
-                if name.ends_with(".mp4") {
-                    files.push(name);
-                }
-            }
-        }
-        files.sort();
-
+        let files = mp4_names(&dir_path);
         let event = std::fs::read_to_string(dir_path.join("event.json"))
             .ok()
             .and_then(|s| serde_json::from_str::<EventMeta>(&s).ok());
+        let (minutes, sentry, saved, listed) = if summary && day.is_none() {
+            let day_key = if dir_name.len() >= 10 { &dir_name[..10] } else { dir_name.as_str() };
+            (
+                Some(clip_minutes(&files)),
+                Some(*sentry_days.get(day_key).unwrap_or(&0)),
+                Some(*saved_days.get(day_key).unwrap_or(&0)),
+                Vec::new(),
+            )
+        } else {
+            (None, None, None, files)
+        };
 
         entries.push(ClipEntry {
             date: dir_name.clone(),
             path: format!("/TeslaCam/{}/{}", category, dir_name),
-            files,
+            files: listed,
             event,
+            minutes,
+            sentry,
+            saved,
         });
     }
 
@@ -134,12 +238,24 @@ pub async fn get_clips(
         return crate::json_error(StatusCode::BAD_REQUEST, "invalid category");
     }
     let limit = params.limit.unwrap_or(20).min(200);
+    if params.day.as_ref().is_some_and(|day| !safe_clip_dir(day)) {
+        return crate::json_error(StatusCode::BAD_REQUEST, "invalid day");
+    }
+    let summary = matches!(params.summary.as_deref(), Some("1" | "true" | "yes"));
 
     // Autofs snapshot mounts can make the first directory read block.
     let category = category.to_string();
     let before = params.before;
+    let day = params.day;
     let response = tokio::task::spawn_blocking(move || {
-        list_clips_in(Path::new(TESLACAM_DIR), &category, limit, before.as_deref())
+        list_clips_in(
+            Path::new(TESLACAM_DIR),
+            &category,
+            limit,
+            before.as_deref(),
+            day.as_deref(),
+            summary,
+        )
     })
     .await
     .unwrap_or_else(|_| serde_json::json!([]));
@@ -370,7 +486,7 @@ mod tests {
         fs::write(day.join("2025-02-22_17-58-00-front.mp4"), b"").unwrap();
         fs::write(day.join("2025-02-22_17-58-00-back.mp4"), b"").unwrap();
 
-        let value = list_clips_in(root.path(), "RecentClips", 20, None);
+        let value = list_clips_in(root.path(), "RecentClips", 20, None, None, false);
         assert_eq!(value[0]["name"].as_str().unwrap(), "RecentClips");
         assert!(!value[0]["hasMore"].as_bool().unwrap());
 
@@ -419,7 +535,7 @@ mod tests {
             fs::write(older.join("event.json"), json).unwrap();
         }
 
-        let value = list_clips_in(root.path(), "SentryClips", 20, None);
+        let value = list_clips_in(root.path(), "SentryClips", 20, None, None, false);
         let clips = value[0]["clips"].as_array().unwrap();
         assert_eq!(clips.len(), 3);
         assert_eq!(clips[0]["event"]["street"].as_str().unwrap(), "123 Main St");
@@ -451,14 +567,14 @@ mod tests {
             fs::write(d.join(format!("{}-front.mp4", name)), b"").unwrap();
         }
 
-        let value = list_clips_in(root.path(), "SavedClips", 2, None);
+        let value = list_clips_in(root.path(), "SavedClips", 2, None, None, false);
         assert!(value[0]["hasMore"].as_bool().unwrap());
         let clips = value[0]["clips"].as_array().unwrap();
         assert_eq!(clips.len(), 2);
         assert_eq!(clips[0]["date"].as_str().unwrap(), "2025-02-22_10-00-00");
         assert_eq!(clips[1]["date"].as_str().unwrap(), "2025-02-21_10-00-00");
 
-        let value = list_clips_in(root.path(), "SavedClips", 20, Some("2025-02-22_10-00-00"));
+        let value = list_clips_in(root.path(), "SavedClips", 20, Some("2025-02-22_10-00-00"), None, false);
         assert!(!value[0]["hasMore"].as_bool().unwrap());
         let clips = value[0]["clips"].as_array().unwrap();
         assert_eq!(clips.len(), 2);
@@ -469,7 +585,7 @@ mod tests {
     #[test]
     fn list_clips_empty_for_missing_category_dir() {
         let root = TempDir::new().unwrap();
-        let value = list_clips_in(root.path(), "SavedClips", 20, None);
+        let value = list_clips_in(root.path(), "SavedClips", 20, None, None, false);
         assert_eq!(value[0]["name"].as_str().unwrap(), "SavedClips");
         assert_eq!(value[0]["clips"].as_array().unwrap().len(), 0);
         assert!(!value[0]["hasMore"].as_bool().unwrap());
@@ -488,7 +604,7 @@ mod tests {
 
         std::os::unix::fs::symlink(&real, saved.join("2025-02-22_17-58-00")).unwrap();
 
-        let value = list_clips_in(root.path(), "SavedClips", 20, None);
+        let value = list_clips_in(root.path(), "SavedClips", 20, None, None, false);
         let clips = value[0]["clips"].as_array().unwrap();
         assert_eq!(clips.len(), 1);
         assert_eq!(clips[0]["date"].as_str().unwrap(), "2025-02-22_17-58-00");
@@ -499,6 +615,36 @@ mod tests {
             .map(|v| v.as_str().unwrap())
             .collect();
         assert_eq!(files, vec!["2025-02-22_17-58-00-front.mp4"]);
+    }
+
+    #[test]
+    fn recent_summary_omits_file_names_and_a_day_request_returns_them() {
+        let root = TempDir::new().unwrap();
+        let recent = root.path().join("RecentClips").join("2026-12-16");
+        fs::create_dir_all(&recent).unwrap();
+        for name in [
+            "2026-12-16_14-30-00-front.mp4",
+            "2026-12-16_14-30-00-back.mp4",
+            "2026-12-16_14-30-00-left_repeater.mp4",
+            "2026-12-16_14-31-00-front.mp4",
+        ] {
+            fs::write(recent.join(name), b"").unwrap();
+        }
+        let sentry = root.path().join("SentryClips").join("2026-12-16_14-40-00");
+        fs::create_dir_all(&sentry).unwrap();
+
+        let summary = list_clips_in(root.path(), "RecentClips", 20, None, None, true);
+        let row = &summary[0]["clips"][0];
+        assert_eq!(row["minutes"], 2);
+        assert_eq!(row["sentry"], 1);
+        assert_eq!(row["saved"], 0);
+        assert!(row["files"].as_array().unwrap().is_empty());
+
+        let day = list_clips_in(root.path(), "RecentClips", 20, None, Some("2026-12-16"), false);
+        assert_eq!(day[0]["clips"][0]["files"].as_array().unwrap().len(), 4);
+        assert!(safe_clip_dir("2026-12-16"));
+        assert!(!safe_clip_dir("../etc"));
+        assert!(!safe_clip_dir("a/b"));
     }
 }
 

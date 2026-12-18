@@ -1425,6 +1425,9 @@ pub struct TireHistoryQuery {
     /// Window size in days, clamped to 1–365 and defaulting to 30.
     #[serde(default)]
     pub days: Option<u32>,
+    /// `1` returns a count and the newest sample, not the series.
+    #[serde(default)]
+    pub summary: Option<String>,
 }
 
 /// Returns cached per-tire pressure history for the requested 1–365 day window.
@@ -1435,6 +1438,72 @@ static TIRE_HISTORY_CACHE: crate::ttl_cache::StaleWhileRevalidate<u32, std::sync
 /// Even-stride cap for slowly varying pressure history.
 const TIRE_HISTORY_MAX_POINTS: usize = 2_000;
 
+/// Count and the newest tire sample. The dashboard uses this to decide
+/// whether the tire card exists, and loads the series only when it opens.
+fn tire_summary(
+    store: &sentryusb_drives::DriveStore,
+    cutoff: i64,
+    days: u32,
+) -> Option<std::sync::Arc<String>> {
+    let row = store
+        .with_read_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM telemetry_samples \
+                 WHERE ts >= ?1 \
+                   AND (tire_fl_psi IS NOT NULL OR tire_fr_psi IS NOT NULL \
+                        OR tire_rl_psi IS NOT NULL OR tire_rr_psi IS NOT NULL)",
+                rusqlite::params![cutoff],
+                |r| r.get(0),
+            )?;
+            let latest = conn.query_row(
+                "SELECT ts, tire_fl_psi, tire_fr_psi, tire_rl_psi, tire_rr_psi \
+                 FROM telemetry_samples \
+                 WHERE ts >= ?1 \
+                   AND (tire_fl_psi IS NOT NULL OR tire_fr_psi IS NOT NULL \
+                        OR tire_rl_psi IS NOT NULL OR tire_rr_psi IS NOT NULL) \
+                 ORDER BY ts DESC LIMIT 1",
+                rusqlite::params![cutoff],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, Option<f32>>(1)?,
+                        r.get::<_, Option<f32>>(2)?,
+                        r.get::<_, Option<f32>>(3)?,
+                        r.get::<_, Option<f32>>(4)?,
+                    ))
+                },
+            );
+            let point = match latest {
+                Ok((ts, fl, fr, rl, rr)) => {
+                    let mut obj = serde_json::Map::new();
+                    obj.insert("ts".to_string(), serde_json::json!(ts * 1000));
+                    for (name, v) in [("fl", fl), ("fr", fr), ("rl", rl), ("rr", rr)] {
+                        if let Some(v) = v {
+                            obj.insert(name.to_string(), serde_json::json!(v));
+                        }
+                    }
+                    Some(serde_json::Value::Object(obj))
+                }
+                Err(rusqlite::Error::QueryReturnedNoRows) => None,
+                Err(e) => return Err(e.into()),
+            };
+            Ok::<_, anyhow::Error>((count, point))
+        })
+        .ok()?;
+    let (count, point) = row;
+    let points = match point {
+        Some(point) => vec![point],
+        None => Vec::new(),
+    };
+    let doc = serde_json::json!({
+        "points": points,
+        "days": days,
+        "count": count,
+        "summary": true,
+    });
+    Some(std::sync::Arc::new(doc.to_string()))
+}
+
 pub async fn tire_history(
     State(state): State<AppState>,
     Query(q): Query<TireHistoryQuery>,
@@ -1442,6 +1511,7 @@ pub async fn tire_history(
     use axum::response::IntoResponse;
 
     let days = q.days.unwrap_or(30).clamp(1, 365);
+    let summary = matches!(q.summary.as_deref(), Some("1" | "true" | "yes"));
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -1449,8 +1519,13 @@ pub async fn tire_history(
     let cutoff = now - (days as i64) * 86_400;
 
     let store = state.drives.store.clone();
+    // The summary and the series must not share a cache entry.
+    let cache_key = if summary { days.saturating_add(10_000) } else { days };
     let body = TIRE_HISTORY_CACHE
-        .get(days, move || {
+        .get(cache_key, move || {
+            if summary {
+                return tire_summary(&store, cutoff, days);
+            }
             // Build JSON once; cache hits clone only the `Arc`.
             #[allow(clippy::type_complexity)] // row tuple mirrors the SELECT columns
             let rows: Vec<(i64, Option<f32>, Option<f32>, Option<f32>, Option<f32>)> = store

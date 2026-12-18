@@ -100,37 +100,90 @@ fn undervoltage_alarm() -> Option<bool> {
 }
 
 fn usb_storage_links() -> Vec<Value> {
+    storage_links(Path::new("/sys/bus/usb/devices"), Path::new("/sys/block"))
+}
+
+fn is_storage_driver(name: &str) -> bool {
+    name == "usb-storage" || name == "uas"
+}
+
+/// USB mass-storage devices, including UAS. A missing `speed` file does not
+/// hide a drive. If the USB bus listing is empty, block devices are walked
+/// up to the USB parent (some bridges only expose the driver there).
+fn storage_links(usb_devices: &Path, block: &Path) -> Vec<Value> {
+    let mut out = usb_bus_storage(usb_devices);
+    if out.is_empty() {
+        out = block_usb_storage(block);
+    }
+    out.sort_by(|a, b| a["speed_mbps"].as_u64().cmp(&b["speed_mbps"].as_u64()));
+    out
+}
+
+fn usb_bus_storage(usb_devices: &Path) -> Vec<Value> {
     let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir("/sys/bus/usb/devices") else {
+    let Ok(entries) = std::fs::read_dir(usb_devices) else {
         return out;
     };
     for entry in entries.flatten() {
         let path = entry.path();
         let vendor = read_text_path(&path.join("idVendor"));
         let product = read_text_path(&path.join("idProduct"));
-        let speed = read_text_path(&path.join("speed")).and_then(|s| s.parse::<u32>().ok());
-        let (Some(vendor), Some(product), Some(speed)) = (vendor, product, speed) else {
+        let (Some(vendor), Some(product)) = (vendor, product) else {
             continue;
         };
         let driver = interface_driver(&path);
-        let storage = driver
-            .as_deref()
-            .is_some_and(|d| d == "usb-storage" || d == "uas");
-        if !storage && speed < 480 {
+        if !driver.as_deref().is_some_and(is_storage_driver) {
             continue;
         }
-        if !storage {
-            continue;
-        }
-        out.push(json!({
-            "vendor": vendor,
-            "product": product,
-            "speed_mbps": speed,
-            "driver": driver,
-            "usb2": speed > 0 && speed <= 480,
-        }));
+        out.push(link_json(&path, &vendor, &product, driver));
     }
-    out.sort_by(|a, b| a["speed_mbps"].as_u64().cmp(&b["speed_mbps"].as_u64()));
+    out
+}
+
+fn link_json(dev: &Path, vendor: &str, product: &str, driver: Option<String>) -> Value {
+    let speed = read_text_path(&dev.join("speed")).and_then(|s| s.parse::<u32>().ok());
+    json!({
+        "vendor": vendor,
+        "product": product,
+        "speed_mbps": speed,
+        "driver": driver,
+        "usb2": speed.is_some_and(|speed| speed > 0 && speed <= 480),
+    })
+}
+
+/// `/sys/block/sdX/device` points into a SCSI host under a USB interface.
+/// Walk parents until `idVendor` appears.
+fn block_usb_storage(block: &Path) -> Vec<Value> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(block) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with("sd") {
+            continue;
+        }
+        let device = entry.path().join("device");
+        let mut cursor = std::fs::canonicalize(&device).unwrap_or(device);
+        for _ in 0..12 {
+            let driver = interface_driver(&cursor).or_else(|| driver_name(&cursor.join("driver")));
+            if driver.as_deref().is_some_and(is_storage_driver) {
+                if let (Some(vendor), Some(product)) = (
+                    read_text_path(&cursor.join("idVendor")),
+                    read_text_path(&cursor.join("idProduct")),
+                ) {
+                    out.push(link_json(&cursor, &vendor, &product, driver));
+                    break;
+                }
+            }
+            let Some(parent) = cursor.parent() else { break };
+            if parent == cursor {
+                break;
+            }
+            cursor = parent.to_path_buf();
+        }
+    }
     out
 }
 
@@ -290,5 +343,40 @@ mod tests {
         );
         assert_eq!(cut["clean"], false);
         assert_eq!(shutdown_report("")["known"], false);
+    }
+
+    #[test]
+    fn uas_storage_is_listed_without_a_speed_file_and_from_a_block_device() {
+        let root = std::env::temp_dir().join(format!(
+            "sentryusb-usb-links-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let usb = root.join("usb");
+        let iface = usb.join("2-1").join("2-1:1.0");
+        let driver = root.join("drivers").join("uas");
+        std::fs::create_dir_all(&iface).unwrap();
+        std::fs::create_dir_all(&driver).unwrap();
+        std::fs::write(usb.join("2-1").join("idVendor"), "152d\n").unwrap();
+        std::fs::write(usb.join("2-1").join("idProduct"), "0580\n").unwrap();
+        std::os::unix::fs::symlink(&driver, iface.join("driver")).unwrap();
+
+        let listed = storage_links(&usb, &root.join("missing-block"));
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["driver"], "uas");
+        assert_eq!(listed[0]["usb2"], false);
+        assert!(listed[0]["speed_mbps"].is_null());
+
+        let scsi = usb.join("2-1").join("2-1:1.0").join("host0");
+        std::fs::create_dir_all(&scsi).unwrap();
+        let block = root.join("block");
+        std::fs::create_dir_all(block.join("sda")).unwrap();
+        std::os::unix::fs::symlink(&scsi, block.join("sda").join("device")).unwrap();
+        let from_block = storage_links(&root.join("missing-usb"), &block);
+        assert_eq!(from_block.len(), 1);
+        assert_eq!(from_block[0]["vendor"], "152d");
+        assert_eq!(from_block[0]["product"], "0580");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

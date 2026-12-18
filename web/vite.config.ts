@@ -34,7 +34,8 @@ export default defineConfig({
       // Stable vendor chunks preserve library caches across app-only updates.
         manualChunks(id: string) {
           if (/[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom)[\\/]/.test(id)) return 'vendor-react'
-          if (/[\\/]node_modules[\\/]recharts[\\/]/.test(id)) return 'vendor-charts'
+          // Recharts stays out of a shared chunk. A shared vendor-charts chunk
+          // was statically imported by the app entry, so every page downloaded it.
           if (/[\\/]node_modules[\\/]leaflet[\\/]/.test(id)) return 'vendor-maps'
           // MapLibre stays in Rolldown's own lazy chunks: grouping it with its CSS and the
           // Leaflet plugin resolved `import("maplibre-gl")` to an empty namespace.

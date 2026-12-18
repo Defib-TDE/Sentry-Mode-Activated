@@ -2,7 +2,8 @@ import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { Panel, Stat } from "@/components/metrics/Stat"
 import type { PiStatus } from "@/lib/api"
-import { formatBytes, formatTemp } from "@/lib/utils"
+import { formatBytes, formatTemp, formatUptime } from "@/lib/utils"
+import { useUnits } from "@/lib/units"
 
 interface Throttle {
   raw?: string
@@ -57,7 +58,20 @@ export function HealthView({
   const gadgetDown = udc !== "" && udc !== "configured"
   const unclean = power?.shutdown?.clean === false
   const stalls = power?.stalls ?? []
+  const { systemTempF } = useUnits()
   const headline = underNow || lowRail ? "Undervoltage" : usb2.length ? "SSD on USB 2" : unclean ? "Last shutdown was not clean" : "Power looks steady"
+  const ssd = power?.ssd ?? []
+  const ssdText = ssd.map((d) => {
+    const driver = d.driver === "uas" ? "USB attached SCSI" : d.driver === "usb-storage" ? "USB storage" : d.driver || "USB drive"
+    const speed = d.speed_mbps ? `${d.speed_mbps} Mbps` : "speed unread"
+    return `${driver}, ${speed}`
+  }).join(" · ")
+  const storageDevice = storage?.device
+  const ssdSub = ssd.length
+    ? ssdText
+    : storageDevice
+      ? `${storageDevice}${storage?.state === "healthy" ? " is healthy" : ""}`
+      : "No USB drive seen"
 
   return (
     <div className="space-y-3">
@@ -81,14 +95,14 @@ export function HealthView({
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="5V rail" value={ext != null ? `${ext.toFixed(2)} V` : "—"} tone={toneFor(lowRail || underNow, underPast)} sub={power?.ext5v_v != null ? "EXT5V" : "Supply voltage"} />
-        <Stat label="Undervoltage" value={underNow ? "Now" : underPast ? "Earlier" : throttle ? "None" : "—"} tone={toneFor(underNow, underPast)} sub={throttle?.raw ? `throttled=${throttle.raw}` : "vcgencmd get_throttled"} />
-        <Stat label="CPU" value={milli(status?.cpu_temp) > 0 ? formatTemp(milli(status?.cpu_temp)) : "—"} tone={toneFor(milli(status?.cpu_temp) >= 80_000, milli(status?.cpu_temp) >= 70_000)} sub={status?.fan_speed ? `Fan ${status.fan_speed}` : "Fan unavailable"} />
-        <Stat label="Gadget" value={udc || "—"} tone={toneFor(gadgetDown, false)} sub={power?.udc?.bound ? "UDC bound" : "Not bound"} />
+        <Stat label="5V rail" value={ext != null ? `${ext.toFixed(2)} V` : "—"} tone={toneFor(lowRail || underNow, underPast)} sub="5 V supply" />
+        <Stat label="Undervoltage" value={underNow ? "Now" : underPast ? "Earlier" : throttle ? "None" : "—"} tone={toneFor(underNow, underPast)} sub={underNow ? "Happening now" : underPast ? "Earlier this boot" : "None this boot"} />
+        <Stat label="CPU" value={milli(status?.cpu_temp) > 0 ? formatTemp(milli(status?.cpu_temp), systemTempF) : "—"} tone={toneFor(milli(status?.cpu_temp) >= 80_000, milli(status?.cpu_temp) >= 70_000)} sub={status?.fan_speed ? `Fan ${status.fan_speed} RPM` : "Fan unavailable"} />
+        <Stat label="Gadget" value={gadgetLabel(udc)} tone={toneFor(gadgetDown, false)} sub={power?.udc?.bound ? "Presented to the car" : "Not presented"} />
         <Stat label="Car writing" value={writeAge(status?.cam_last_write_secs)} sub={drives?.archiving || drives?.archive_work_running ? "Archive running" : "Archive idle"} />
-        <Stat label="SSD link" value={ssdLabel(power?.ssd)} tone={toneFor(usb2.length > 0, false)} sub={(power?.ssd ?? []).map((d) => `${d.vendor}:${d.product} ${d.driver ?? ""}`).join(" · ") || "No usb-storage device seen"} />
+        <Stat label="SSD link" value={ssd.length ? ssdLabel(ssd) : storageDevice ? "Storage drive" : "—"} tone={toneFor(usb2.length > 0, false)} sub={ssdSub} />
         <Stat label="Dashcam free" value={status?.free_space ? formatBytes(Number(status.free_space)) : "—"} sub={status?.total_space ? `of ${formatBytes(Number(status.total_space))}` : undefined} tone={toneFor(false, pctFree(status) < 15)} />
-        <Stat label="Last shutdown" value={power?.shutdown?.clean == null ? "Unknown" : power.shutdown.clean ? "Clean" : "Not clean"} tone={toneFor(unclean, !power?.shutdown?.known)} sub={power?.shutdown?.summary} />
+        <Stat label="Last shutdown" value={power?.shutdown?.clean == null ? "Unknown" : power.shutdown.clean ? "Clean" : "Not clean"} tone={toneFor(unclean, !power?.shutdown?.known)} sub={power?.shutdown?.clean == null ? "No shutdown recorded yet" : power.shutdown.clean ? "The Pi finished shutting down" : "Power was cut before shutdown finished"} />
       </div>
 
       <div className="grid gap-3 xl:grid-cols-2">
@@ -105,15 +119,15 @@ export function HealthView({
             ["PMIC undervoltage alarm", power?.undervoltage_alarm ?? undefined],
           ]} />
           <p className="mt-3 text-xs text-slate-500">
-            Pi 5 USB current limit is {power?.usb_max_current_enable == null ? "unread" : power.usb_max_current_enable === 1 ? "raised (usb_max_current_enable=1)" : "at the default"}.
+            Pi 5 USB current limit is {power?.usb_max_current_enable == null ? "unread" : power.usb_max_current_enable === 1 ? "raised" : "at the default"}.
             {" "}<Link className="text-blue-400 hover:underline" to="/settings?area=system">Change it in Settings</Link> if a hub is sagging the rail. A reboot applies the boot file.
           </p>
         </Panel>
-        <Panel title="USB gadget and the car" hint="configured means the car enumerated the drive">
+        <Panel title="USB gadget and the car" hint="Connected means the car sees the drive">
           <dl className="grid grid-cols-2 gap-2 text-sm">
-            <Pair k="UDC state" v={udc || "—"} />
-            <Pair k="Link speed" v={power?.udc?.speed || "—"} />
-            <Pair k="Bound" v={power?.udc?.bound ? "Yes" : "No"} />
+            <Pair k="Car link" v={gadgetLabel(udc)} />
+            <Pair k="Link speed" v={speedLabel(power?.udc?.speed)} />
+            <Pair k="Presented" v={power?.udc?.bound ? "Yes" : "No"} />
             <Pair k="Last car write" v={writeAge(status?.cam_last_write_secs)} />
             <Pair k="Archiving" v={drives?.archiving || drives?.archive_work_running ? "Yes" : "No"} />
             <Pair k="Importing footage" v={drives?.importing ? "Yes" : "No"} />
@@ -144,8 +158,9 @@ export function HealthView({
             <ul className="mt-3 space-y-1 text-xs text-slate-400">
               {power!.ssd!.map((d) => (
                 <li key={`${d.vendor}:${d.product}:${d.speed_mbps}`}>
-                  {d.vendor}:{d.product} · {d.speed_mbps} Mbps · {d.driver || "no driver"}
-                  {d.usb2 ? " · USB 2, expect 5000 on a good cable" : ""}
+                  {d.driver === "uas" ? "USB attached SCSI" : d.driver === "usb-storage" ? "USB storage" : d.driver || "USB drive"}
+                  {d.speed_mbps ? ` · ${d.speed_mbps} Mbps` : ""}
+                  {d.usb2 ? " · USB 2, a USB 3 link is about 5000 Mbps" : ""}
                 </li>
               ))}
             </ul>
@@ -156,7 +171,7 @@ export function HealthView({
             <Pair k="Network" v={status?.wifi_ssid || "—"} />
             <Pair k="Signal" v={status?.wifi_signal_dbm != null ? `${status.wifi_signal_dbm} dBm` : status?.wifi_strength || "—"} />
             <Pair k="Address" v={status?.wifi_ip || "—"} />
-            <Pair k="Uptime" v={status?.uptime || "—"} />
+            <Pair k="Uptime" v={status?.uptime ? formatUptime(Number(status.uptime)) : "—"} />
           </dl>
         </Panel>
       </div>
@@ -168,7 +183,7 @@ export function HealthView({
               {stalls.map((s) => (
                 <li key={s.name} className="flex justify-between gap-3 border-t border-white/5 py-1.5">
                   <span className="truncate">{s.name}</span>
-                  <span className="shrink-0 tabular-nums text-slate-500">{s.age_s != null ? `${Math.round(s.age_s / 60)} min ago` : ""}</span>
+                  <span className="shrink-0 tabular-nums text-slate-500">{writeAge(s.age_s ?? undefined)}</span>
                 </li>
               ))}
             </ul>
@@ -196,15 +211,30 @@ function pctFree(status: PiStatus | null): number {
 }
 function writeAge(secs: number | undefined): string {
   if (secs == null || secs < 0) return "—"
-  if (secs < 90) return `${secs}s ago`
+  if (secs < 90) return `${Math.round(secs)}s ago`
   if (secs < 3600) return `${Math.round(secs / 60)} min ago`
-  return `${Math.round(secs / 3600)} h ago`
+  if (secs < 86_400) return `${Math.round(secs / 3600)} h ago`
+  return `${Math.round(secs / 86_400)} d ago`
+}
+function gadgetLabel(state: string): string {
+  if (!state) return "—"
+  if (state === "configured") return "Connected"
+  if (state === "not attached" || state === "not-attached") return "Unplugged"
+  return "Not connected"
+}
+function speedLabel(speed: string | null | undefined): string {
+  if (!speed) return "—"
+  if (speed === "super-speed" || speed === "super-speed-plus") return "USB 3"
+  if (speed === "high-speed") return "USB 2"
+  if (speed === "full-speed" || speed === "low-speed") return "USB 1"
+  return speed
 }
 function ssdLabel(ssd: Ssd[] | undefined): string {
   if (!ssd || ssd.length === 0) return "—"
-  const slow = ssd.some((d) => d.usb2)
-  const best = Math.max(...ssd.map((d) => d.speed_mbps ?? 0))
-  return slow ? `${best} Mbps` : `${best} Mbps`
+  const speeds = ssd.map((d) => d.speed_mbps).filter((n): n is number => n != null && n > 0)
+  if (speeds.length === 0) return "USB drive"
+  const best = Math.max(...speeds)
+  return ssd.some((d) => d.usb2) ? `${best} Mbps, USB 2` : `${best} Mbps`
 }
 function Pair({ k, v }: { k: string; v: string }) {
   return (

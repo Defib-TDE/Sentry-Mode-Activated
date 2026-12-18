@@ -51,6 +51,7 @@ function dayLabel(day: string): string {
 }
 
 export function EnergyView({ data, error }: { data: EnergyReport | null; error: string | null }) {
+  const [table, setTable] = useState<"drives" | "charging" | "parked" | "temp">("drives")
   if (!data && !error) {
     return <Page><p className="text-sm text-slate-500">Reading telemetry…</p></Page>
   }
@@ -143,20 +144,39 @@ export function EnergyView({ data, error }: { data: EnergyReport | null; error: 
         </div>
       </Panel>
 
-      <Panel title="Drives" hint="Location names only. Coordinates stay in the telemetry database.">
-        <Table
-          head={["When", "Route", "Miles", "Min", "kWh", "Wh/mi", "Battery", "Out °F", "Climate"]}
-          rows={drives.map((d) => [
-            when(d.start),
-            [d.from, d.to].filter(Boolean).join(" → ") || "—",
-            num(d.miles), String(d.minutes), num(d.kwh), d.wh_mi != null ? String(d.wh_mi) : "—",
-            d.pct_start != null ? `${num(d.pct_start, 0)}→${num(d.pct_end, 0)}` : "—",
-            num(d.ext_f, 0), d.hvac_pct != null ? `${d.hvac_pct}%` : "—",
-          ])}
-        />
-      </Panel>
-      <div className="grid gap-3 xl:grid-cols-2">
-        <Panel title="Charging">
+      <Panel title="Details" hint={table === "drives" ? "Location names only. Coordinates stay in the telemetry database." : table === "parked" ? "Sentry is when the car wrote the drive within 2 minutes" : undefined}>
+        <div className="mb-3 flex flex-wrap gap-1" role="tablist" aria-label="Energy tables">
+          {([
+            ["drives", "Drives"],
+            ["charging", "Charging"],
+            ["parked", "Parked"],
+            ["temp", "Temperature"],
+          ] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={table === id}
+              onClick={() => setTable(id)}
+              className={table === id ? "rounded-lg bg-blue-500/15 px-3 py-1.5 text-xs font-medium text-blue-300" : "rounded-lg px-3 py-1.5 text-xs font-medium text-slate-400 hover:bg-white/5"}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {table === "drives" && (
+          <Table
+            head={["When", "Route", "Miles", "Min", "kWh", "Wh/mi", "Battery", "Out °F", "Climate"]}
+            rows={drives.map((d) => [
+              when(d.start),
+              [d.from, d.to].filter(Boolean).join(" → ") || "—",
+              num(d.miles), String(d.minutes), num(d.kwh), d.wh_mi != null ? String(d.wh_mi) : "—",
+              d.pct_start != null ? `${num(d.pct_start, 0)}→${num(d.pct_end, 0)}` : "—",
+              num(d.ext_f, 0), d.hvac_pct != null ? `${d.hvac_pct}%` : "—",
+            ])}
+          />
+        )}
+        {table === "charging" && (
           <Table
             head={["When", "Min", "kWh", "kW", "Battery", "Rated mi"]}
             rows={[...(data.charges ?? [])].reverse().slice(0, 20).map((c) => [
@@ -165,24 +185,22 @@ export function EnergyView({ data, error }: { data: EnergyReport | null; error: 
               num(c.drange),
             ])}
           />
-        </Panel>
-        <Panel title="Parked drain" hint="Sentry is when the car wrote the drive within 2 minutes">
+        )}
+        {table === "parked" && (
           <Table
             head={["When", "Hours", "kWh", "W", "Recording h"]}
             rows={[...(data.parked ?? [])].reverse().slice(0, 20).map((p) => [
               when(p.start), num(p.hours), num(p.kwh), p.avg_w != null ? String(p.avg_w) : "—", num(p.rec_h),
             ])}
           />
-        </Panel>
-      </div>
-      {(data.temp_eff?.length ?? 0) > 0 && (
-        <Panel title="Outside temperature and efficiency">
+        )}
+        {table === "temp" && (
           <Table
             head={["°F", "Wh/mi", "Miles", "Drives"]}
             rows={(data.temp_eff ?? []).map((b) => [`${b.from_f}–${b.to_f}`, String(b.wh_mi), num(b.miles), String(b.drives)])}
           />
-        </Panel>
-      )}
+        )}
+      </Panel>
     </Page>
   )
 }

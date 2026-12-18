@@ -103,6 +103,21 @@ export default function Snapshots() {
     [snapshots],
   )
   const visible = sort === "oldest" ? oldest : [...oldest].reverse()
+  const snapshotDays = useMemo(() => {
+    const map = new Map<string, SnapshotEntry[]>()
+    for (const snap of visible) {
+      const day = snap.created_unix
+        ? new Date(snap.created_unix * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" })
+        : "Unknown day"
+      const list = map.get(day)
+      if (list) list.push(snap)
+      else map.set(day, [snap])
+    }
+    return [...map.entries()]
+  }, [visible])
+  const newestDay = snapshotDays.length
+    ? new Date(Math.max(...snapshots.map((s) => s.created_unix)) * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" })
+    : ""
 
   function selectionFor(snapshot: SnapshotEntry, through: boolean): Deletion {
     const index = oldest.findIndex((s) => s.id === snapshot.id)
@@ -257,8 +272,14 @@ export default function Snapshots() {
       ) : !visible.length ? (
         <p className="glass-card p-8 text-center text-slate-400">No snapshots on this device.</p>
       ) : (
-        <ul className="glass-card divide-y divide-white/10 overflow-hidden">
-          {visible.map((s) => (
+        <div className="space-y-2">
+          {snapshotDays.map(([day, rows]) => (
+          <details key={day} open={day === newestDay} className="glass-card overflow-hidden">
+            <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-slate-200">
+              {day} · {rows.length} {rows.length === 1 ? "snapshot" : "snapshots"}
+            </summary>
+            <ul className="divide-y divide-white/10">
+          {rows.map((s) => (
             <li key={s.id} data-snapshot-id={s.id} data-delete-preview={previewIds.has(s.id) || undefined}
               className={`flex flex-wrap items-center justify-between gap-3 border-l-2 px-4 py-3 transition-colors ${previewIds.has(s.id) ? "border-l-red-400 bg-red-500/10 shadow-[inset_0_0_20px_rgba(239,68,68,0.04)]" : "border-l-transparent"}`}>
               <div className="min-w-48 flex-1">
@@ -305,7 +326,10 @@ export default function Snapshots() {
               </div>
             </li>
           ))}
-        </ul>
+            </ul>
+          </details>
+          ))}
+        </div>
       )}
       {deletion && (
         <Modal

@@ -425,7 +425,15 @@ pub fn login_gated(auth: AuthState, router: axum::Router) -> axum::Router {
 }
 
 /// True for requests from this Pi itself (see the note in `auth_middleware`).
+/// A reverse proxy on the Pi connects from loopback and sets a forwarding
+/// header. That request is someone else's, so it needs the web login.
 fn is_loopback(req: &Request) -> bool {
+    if req.headers().contains_key("x-forwarded-for")
+        || req.headers().contains_key("forwarded")
+        || req.headers().contains_key("x-real-ip")
+    {
+        return false;
+    }
     req.extensions()
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
         // Canonicalize IPv4-mapped IPv6 on dual-stack listeners.
@@ -725,6 +733,17 @@ mod media_gate_tests {
         assert_eq!(get_body(app(&auth_on), CLIP, None, Some("127.0.0.1:5000")).await.0, StatusCode::OK);
         assert_eq!(get_body(app(&auth_on), CLIP, None, Some("[::ffff:127.0.0.1]:5000")).await.0, StatusCode::OK);
         assert_eq!(get_body(app(&auth_on), CLIP, None, Some("192.168.4.2:5000")).await.0, StatusCode::UNAUTHORIZED);
+
+        let mut forwarded = Request::builder()
+            .uri(CLIP)
+            .header("x-forwarded-for", "203.0.113.5")
+            .body(Body::empty())
+            .unwrap();
+        forwarded.extensions_mut().insert(axum::extract::ConnectInfo::<std::net::SocketAddr>(
+            "127.0.0.1:5000".parse().unwrap(),
+        ));
+        let res = app(&auth_on).oneshot(forwarded).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 
         // Partial credentials disable web login, as for the API.
         for off in [auth("", ""), auth("admin", "")] {
