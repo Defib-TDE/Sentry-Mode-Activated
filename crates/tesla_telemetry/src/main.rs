@@ -416,6 +416,9 @@ async fn main() -> Result<()> {
     // The last active tick could not reach the car. The next tick reads
     // the body controller and stays there while the car is asleep.
     let mut sleep_poll_backoff = false;
+    // Last successful body-controller poll, including ones taken while
+    // the car is awake. The age shown in the UI is this read.
+    let mut last_bc_poll: Option<Instant> = None;
     // Separate, rarer TPMS timer (30 min) — TPMS doesn't change while
     // parked. Bundled into the same Sample row when both fire together.
     let mut last_parked_awake_tpms_refresh: Option<Instant> = None;
@@ -547,6 +550,7 @@ async fn main() -> Result<()> {
                     &mut force_full_poll,
                     &mut parked_refresh_failures,
                     &mut sleep_poll_backoff,
+                    &mut last_bc_poll,
                 ).await;
                 // Keep-Accessory-Power automation runs after each tick
                 // with the freshly-updated signals. Best-effort; gated
@@ -726,6 +730,7 @@ async fn tick(
     force_full_poll: &mut bool,
     parked_refresh_failures: &mut u32,
     sleep_poll_backoff: &mut bool,
+    last_bc_poll: &mut Option<Instant>,
 ) -> (Duration, Option<BleConfig>) {
     let cfg = match BleConfig::load() {
         Ok(c) => c,
@@ -972,6 +977,7 @@ async fn tick(
                         });
                         let _ = std::fs::write("/mutable/sentryusb-bc-seen", format!("{}\n", bc.sample.ts));
                         persist(conn, bc.sample);
+                        *last_bc_poll = Some(Instant::now());
                         (p, awake)
                     }
                     Err(e) => {
@@ -1287,6 +1293,7 @@ async fn tick(
                         format!("{}\n", bc.sample.ts),
                     );
                     persist(conn, bc.sample);
+                    *last_bc_poll = Some(Instant::now());
                     if bc.awake == Some(true) {
                         *sleep_poll_backoff = false;
                     } else {
@@ -1312,6 +1319,34 @@ async fn tick(
                     }
                     return (QUIET_INTERVAL, Some(cfg));
                 }
+            }
+        }
+
+        // Keep the body-controller age current while the car is awake.
+        // Full-state polls do not write that timestamp, so without this
+        // the UI's body-controller age climbs through the drive.
+        let bc_due = last_bc_poll
+            .map(|t| t.elapsed() >= QUIET_INTERVAL)
+            .unwrap_or(true);
+        if bc_due {
+            match sample_ble::sample_body_controller_ble(session).await {
+                Ok(bc) => {
+                    let _ = std::fs::write(
+                        "/mutable/sentryusb-bc-seen",
+                        format!("{}\n", bc.sample.ts),
+                    );
+                    persist(conn, bc.sample);
+                    *last_bc_poll = Some(Instant::now());
+                    if bc.awake == Some(false) {
+                        info!("full-state polls paused: body controller says the car is asleep");
+                        if *held_radio {
+                            release_radio().await;
+                            *held_radio = false;
+                        }
+                        return (QUIET_INTERVAL, Some(cfg));
+                    }
+                }
+                Err(_) => {}
             }
         }
 

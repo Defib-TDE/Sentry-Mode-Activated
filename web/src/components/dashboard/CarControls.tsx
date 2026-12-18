@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react"
+import { createPortal } from "react-dom"
 import { useUnits } from "@/lib/units"
 
 type Command = "climate_on" | "climate_off" | "set_temp" | "sentry_on" | "sentry_off" | "charge_port_open" | "charge_port_close"
@@ -35,7 +36,7 @@ export function CarControls({
   portOpen: boolean | null
   setpointC: number | null
 }) {
-  const { tempF } = useUnits()
+  const { tempF, loaded: unitsLoaded } = useUnits()
   const sentry = sentryKind(sentryMode)
   const [sheet, setSheet] = useState<Sheet>(null)
   const [phase, setPhase] = useState<"ask" | "sending" | "sent" | "failed">("ask")
@@ -50,10 +51,13 @@ export function CarControls({
     if (setpointC != null && Number.isFinite(setpointC)) setCabinC(clampC(setpointC))
   }
 
-  const shown = tempF ? cToF(cabinC) : cabinC
-  const unit = tempF ? "°F" : "°C"
+  // Units start unknown. Showing Celsius before the config is read
+  // turns a Fahrenheit car into 22°C on the first open.
+  const shown = !unitsLoaded ? null : tempF ? cToF(cabinC) : cabinC
+  const unit = !unitsLoaded ? "" : tempF ? "°F" : "°C"
 
   function step(dir: -1 | 1) {
+    if (!unitsLoaded) return
     if (tempF) {
       const next = cToF(cabinC) + dir
       setCabinC(clampC(fToC(next)))
@@ -136,13 +140,18 @@ export function CarControls({
         />
       </div>
 
-      {sheet && (
-        <div className="fixed inset-0 z-[600] flex items-end justify-center bg-black/55 sm:items-center sm:p-6" role="presentation" onClick={() => phase !== "sending" && setSheet(null)}>
+      {sheet && createPortal(
+        <div
+          className="car-confirm-sheet fixed inset-x-0 top-0 z-[800] flex items-end justify-center bg-black/55 md:items-center md:p-6"
+          style={{ bottom: "calc(4.25rem + env(safe-area-inset-bottom))" }}
+          role="presentation"
+          onClick={() => phase !== "sending" && setSheet(null)}
+        >
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="car-confirm-title"
-            className="glass-card w-full rounded-t-3xl px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4 sm:max-w-md sm:rounded-3xl sm:p-6"
+            className="glass-card w-full rounded-t-3xl px-5 pb-5 pt-4 sm:max-w-md sm:rounded-3xl sm:p-6"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-white/20 sm:hidden" />
@@ -158,7 +167,7 @@ export function CarControls({
                 <div className="mt-6 flex items-center justify-center gap-6">
                   <Round label="Lower temperature" onClick={() => step(-1)}>−</Round>
                   <div className="min-w-[7rem] text-center">
-                    <div className="text-5xl font-semibold tabular-nums tracking-tight text-slate-50">{formatTemp(shown)}</div>
+                    <div className="text-5xl font-semibold tabular-nums tracking-tight text-slate-50">{shown == null ? "—" : formatTemp(shown)}</div>
                     <div className="mt-1 text-sm text-slate-400">{unit}</div>
                   </div>
                   <Round label="Raise temperature" onClick={() => step(1)}>+</Round>
@@ -170,14 +179,14 @@ export function CarControls({
                       {phase === "sending" ? "Sending…" : "Turn off"}
                     </button>
                   ) : (
-                    <button type="button" disabled={phase === "sending"} className="min-h-11 flex-1 rounded-full bg-blue-500 text-sm font-semibold text-white disabled:opacity-60" onClick={() => void turnClimateOn()}>
-                      {phase === "sending" ? "Sending…" : `Turn on at ${formatTemp(shown)}${unit}`}
+                    <button type="button" disabled={phase === "sending" || shown == null} className="min-h-11 flex-1 rounded-full bg-blue-500 text-sm font-semibold text-white disabled:opacity-60" onClick={() => void turnClimateOn()}>
+                      {phase === "sending" ? "Sending…" : shown == null ? "Turn on" : `Turn on at ${formatTemp(shown)}${unit}`}
                     </button>
                   )}
                 </div>
                 {hvacOn && (
                   <button type="button" disabled={phase === "sending"} className="mt-2 min-h-11 w-full rounded-full text-sm font-medium text-blue-300 disabled:opacity-60" onClick={() => void send("set_temp")}>
-                    Set {formatTemp(shown)}{unit}
+                    {shown == null ? "Set temperature" : `Set ${formatTemp(shown)}${unit}`}
                   </button>
                 )}
               </>
@@ -214,7 +223,8 @@ export function CarControls({
             )}
             {note && sheet === "climate" && <p className={`mt-3 text-center text-sm ${phase === "failed" ? "text-rose-300" : "text-blue-200"}`}>{note}</p>}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </section>
   )

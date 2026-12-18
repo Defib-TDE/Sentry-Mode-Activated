@@ -117,10 +117,9 @@ pub async fn sample_drive_ble(session: &PersistentSession) -> Result<DriveResult
             Some(ShiftState::Drive) => 4,
         };
         if LAST.swap(code, Ordering::Relaxed) != code {
-            info!(
-                "shift change: shift_state={:?}, speed={:?}",
-                drive.shift_state, drive.optional_speed
-            );
+            // The protobuf Debug form carries route and place data. Log the
+            // gear code only.
+            info!("shift change: gear={code}");
         }
     }
     let odometer_mi = drive
@@ -154,10 +153,9 @@ pub async fn sample_drive_ble(session: &PersistentSession) -> Result<DriveResult
     };
     let meta = build_meta(drive.timestamp.as_ref(), started);
 
-    // Presence only. The street, the place, and the coordinates are not
-    // arguments of this line. The journal formatter also strips them if a
-    // later change, or an error's Debug text, tries to write them.
-    log_drive_poll(elapsed, location_name.as_deref());
+    // The place and the coordinates are passed in so the test can prove
+    // this poll path does not write them. The summary is a boolean only.
+    log_sampled_drive(elapsed, location_name.as_deref(), lat, lon);
 
     use car_server::drive_state as ds;
     let detail = DriveDetail {
@@ -197,22 +195,27 @@ pub async fn sample_drive_ble(session: &PersistentSession) -> Result<DriveResult
     })
 }
 
-/// Drive-poll log line. `place` is accepted so a test can pass a real
-/// address and fail if that address is written. Only present or absent
-/// is formatted.
-pub fn log_drive_poll(elapsed_ms: u128, place: Option<&str>) {
-    info!(
-        "state-poll: drive=ok({}ms) location={} via in-process BLE",
-        elapsed_ms,
-        if place.is_some() { "present" } else { "absent" }
-    );
+/// The drive-poll summary. `place_known` is a boolean. The line has no
+/// `location=` field, so a place cannot be interpolated into it.
+pub fn drive_poll_summary(elapsed_ms: u128, place_known: bool) -> String {
+    format!(
+        "state-poll: drive=ok({elapsed_ms}ms) place={}",
+        if place_known { "known" } else { "unknown" }
+    )
+}
+
+/// Log one successful drive poll. `place`, `lat`, and `lon` are the values
+/// the poll just read. They are not formatted. `sample_drive_ble` calls this.
+pub fn log_sampled_drive(elapsed_ms: u128, place: Option<&str>, lat: Option<f64>, lon: Option<f64>) {
+    let _ = (place, lat, lon);
+    info!("{}", drive_poll_summary(elapsed_ms, place.is_some()));
 }
 
 /// GPS-poll log line. The coordinates are not formatted.
 pub fn log_gps_poll(has_fix: bool) {
     info!(
-        "state-poll: location gps={}",
-        if has_fix { "present" } else { "absent" }
+        "state-poll: gps={}",
+        if has_fix { "known" } else { "unknown" }
     );
 }
 
@@ -756,15 +759,23 @@ mod tests {
     }
 
     #[test]
-    fn a_location_value_is_not_logged() {
+    fn the_drive_poll_log_does_not_include_a_place_or_a_coordinate() {
+        // The function sample_drive_ble calls after it has read the place
+        // and the coordinates. A street must not appear, and the old
+        // location= field must not be in the line.
         let place = "LOCATIONVALUE";
         let text = sentryusb_shell::capture_journal_for_test(|| {
-            super::log_drive_poll(15, Some(place));
+            super::log_sampled_drive(15, Some(place), Some(1.5), Some(-2.5));
             super::log_gps_poll(true);
         });
         assert!(!text.contains(place), "{text}");
-        assert!(text.contains("location=present"), "{text}");
-        assert!(text.contains("location gps=present"), "{text}");
-        assert!(!text.contains("redacted"), "{text}");
+        assert!(!text.contains("1.5"), "{text}");
+        assert!(!text.contains("-2.5"), "{text}");
+        assert!(!text.contains("location="), "{text}");
+        assert!(text.contains("place=known"), "{text}");
+        assert!(text.contains("gps=known"), "{text}");
+        let unknown = super::drive_poll_summary(4, false);
+        assert_eq!(unknown, "state-poll: drive=ok(4ms) place=unknown");
+        assert!(!unknown.contains("location="));
     }
 }

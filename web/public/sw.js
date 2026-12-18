@@ -1,4 +1,4 @@
-const SHELL = "sentryusb-shell-v2"
+const SHELL = "sentryusb-shell-v3"
 const APP = ["/", "/offline.html", "/manifest.webmanifest"]
 
 self.addEventListener("install", (event) => {
@@ -26,9 +26,11 @@ self.addEventListener("fetch", (event) => {
   }
   event.respondWith(
     caches.match(request).then((cached) => cached || fetch(request).then((response) => {
-      const copy = response.clone()
-      caches.open(SHELL).then((cache) => cache.put(request, copy)).catch(() => {})
+      if (response.ok) {
+        const copy = response.clone()
+        caches.open(SHELL).then((cache) => cache.put(request, copy)).catch(() => {})
+      }
       return response
-    }).catch(() => cached))
+    }).catch(() => cached || Promise.reject(new Error("offline"))))
   )
 })

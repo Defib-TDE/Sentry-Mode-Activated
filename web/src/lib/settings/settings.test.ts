@@ -315,6 +315,25 @@ test("the store loads the config and preferences once it has a listener", async 
   assert.deepEqual([configDraft.getState().status, configDraft.getState().loadError], ["error", "Couldn't load settings."])
 })
 
+test("a failed opening read is tried once more before the banner", async (t) => {
+  const pi = fakePi(t, { CAM_SIZE: "128G" })
+  let configGets = 0
+  const inner = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    if (String(input) === "/api/setup/config" && (init?.method ?? "GET") === "GET") {
+      configGets++
+      if (configGets === 1) return new Response("", { status: 500 })
+    }
+    return inner(input, init)
+  }
+  assert.equal(await configDraft.load(), true)
+  assert.equal(configDraft.getState().status, "ready")
+  assert.equal(configDraft.getState().loadError, null)
+  assert.equal(configDraft.getState().original.CAM_SIZE, "128G")
+  assert.ok(configGets >= 2)
+  void pi
+})
+
 test("a live setting saves at once with the full active config, and is put back if the save fails", async (t) => {
   const pi = fakePi(t, { CAM_SIZE: "128G", ARCHIVE_SYSTEM: "nfs", DRIVE_MAP_ENABLED: "true" })
   await configDraft.load()

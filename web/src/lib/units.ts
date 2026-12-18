@@ -73,13 +73,15 @@ async function load() {
 
 // Refetch on the first mount so out-of-band config edits are observed.
 function subscribe(cb: () => void): () => void {
-  const wasEmpty = listeners.size === 0
   listeners.add(cb)
-  if (wasEmpty) void load()
   return () => {
     listeners.delete(cb)
   }
 }
+
+// Start before the first render. The climate sheet must not paint Celsius
+// while the config says Fahrenheit and this read is still in flight.
+void load()
 
 /** The sentryusb.conf keys this store mirrors. */
 export const UNIT_KEYS: readonly string[] = ["TEMPERATURE_UNIT", "SYSTEM_TEMPERATURE_UNIT", "DRIVE_MAP_UNIT", "PRESSURE_UNIT", TIRE_BANDS_KEY]

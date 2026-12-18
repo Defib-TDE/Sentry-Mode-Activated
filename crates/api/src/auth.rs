@@ -866,4 +866,44 @@ mod media_gate_tests {
         assert!(!check("192.168.4.2:9", None).await);
         assert!(!check("192.168.4.2:9", Some("127.0.0.1")).await);
     }
+
+    /// Loopback trust requires both ends. The TCP peer must be this Pi
+    /// (127.0.0.1 or ::1) and, when a proxy names a client, that client
+    /// must be loopback too. A LAN client that sends X-Forwarded-For,
+    /// X-Real-IP, or Forwarded claiming to be loopback is not trusted.
+    #[tokio::test]
+    async fn a_lan_client_cannot_spoof_loopback_headers() {
+        let auth_on = auth("defib", "secret");
+        for (name, value) in [
+            ("x-forwarded-for", "127.0.0.1"),
+            ("x-forwarded-for", "::1"),
+            ("x-real-ip", "127.0.0.1"),
+            ("x-real-ip", "::1"),
+            ("forwarded", "for=127.0.0.1"),
+            ("forwarded", "for=\"[::1]\""),
+        ] {
+            let mut req = Request::builder()
+                .uri(CLIP)
+                .header(name, value)
+                .body(Body::empty())
+                .unwrap();
+            req.extensions_mut().insert(axum::extract::ConnectInfo::<std::net::SocketAddr>(
+                "192.168.4.2:5000".parse().unwrap(),
+            ));
+            let res = app(&auth_on).oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{name}: {value} from the LAN was trusted");
+        }
+
+        // The proxy is on this Pi and the client it names is this Pi.
+        let mut local = Request::builder()
+            .uri(CLIP)
+            .header("x-real-ip", "::1")
+            .header("x-forwarded-for", "127.0.0.1")
+            .body(Body::empty())
+            .unwrap();
+        local.extensions_mut().insert(axum::extract::ConnectInfo::<std::net::SocketAddr>(
+            "[::1]:9".parse().unwrap(),
+        ));
+        assert_eq!(app(&auth_on).oneshot(local).await.unwrap().status(), StatusCode::OK);
+    }
 }
