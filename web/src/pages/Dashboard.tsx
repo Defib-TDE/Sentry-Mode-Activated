@@ -795,7 +795,7 @@ function StorageTile({
 
   const segments = breakdown
     ? [
-        { label: "Dashcam", size: breakdown.cam_size, color: "#3b82f6" },
+        { label: "Dashcam", size: breakdown.cam_size, color: "var(--color-blue-500)" },
         { label: "Music", size: breakdown.music_size, color: "#a855f7" },
         { label: "Lightshow", size: breakdown.lightshow_size, color: "#f59e0b" },
         { label: "Boombox", size: breakdown.boombox_size, color: "#ec4899" },

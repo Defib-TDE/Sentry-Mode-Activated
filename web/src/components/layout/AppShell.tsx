@@ -102,6 +102,11 @@ export function AppShell() {
               <span className="text-sm font-semibold tracking-tight text-slate-50">Sentry USB</span>
               <ThemeToggle compact />
             </div>
+            {!fullBleed && (
+              <div className="sticky top-0 z-[500] hidden justify-end px-6 pt-3 md:flex">
+                <ThemeToggle />
+              </div>
+            )}
 
             {!fullBleed && (
               <div className="relative hidden h-0 md:block">
