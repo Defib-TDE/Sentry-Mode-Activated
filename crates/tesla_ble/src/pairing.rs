@@ -51,6 +51,12 @@ impl PairingRole {
 /// CLOUD_KEY form factor. Owner preserves the original pairing behavior;
 /// Driver is experimental and may restrict some vehicle functions.
 ///
+/// `KeyMetadata` has only `keyFormFactor`. `PublicKey` is only the raw key,
+/// and `PermissionChange` adds a role and a lifetime. None of those messages
+/// has a name, so the car cannot be told to label the Pi "SentryUSB". The
+/// form factor sent here is cloud key (not the unknown value). The car's
+/// key list still shows that form factor as Unknown key.
+///
 /// The GATT transport applies the 2-byte length framing; this returns the
 /// raw protobuf payload.
 pub fn build_add_key_request(pub_uncompressed: &[u8], role: PairingRole) -> Vec<u8> {
