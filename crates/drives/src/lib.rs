@@ -20,6 +20,7 @@ pub mod charging;
 pub mod db;
 pub mod drive_edit_scope;
 pub mod drive_tag_migration;
+pub mod energy;
 pub mod extract;
 pub mod grouper;
 pub mod home;

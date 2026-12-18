@@ -21,6 +21,8 @@ import {
   VideocamIcon,
   VolumeUpIcon,
   WifiIcon,
+  BoltIcon,
+  VitalSignsIcon,
 } from "@/components/icons"
 import { cn } from "@/lib/utils"
 import { VersionLabel } from "./DeveloperBuild"
@@ -31,6 +33,7 @@ import { useUpdateAvailable } from "@/hooks/useUpdateAvailable"
 import { useConnectionStatus } from "@/hooks/useConnectionStatus"
 import { useAuth } from "@/hooks/useAuth"
 import { useCommunityPrefs } from "@/hooks/useCommunityPrefs"
+import { useEnergyEnabled } from "@/hooks/useEnergyEnabled"
 
 interface MobileNavProps {
   open: boolean
@@ -51,16 +54,25 @@ const baseNavItems = [
 
 function buildNavItems(
   mode: ReturnType<typeof useCommunityPrefs>["mode"],
+  energy: boolean,
 ) {
-  const items = baseNavItems.flatMap((item) =>
-    item.to === "/drives"
-      ? [
-          item,
-          { to: "/charging", icon: ChargerIcon, label: "Charging" },
-          { to: "/safety", icon: ShieldPersonIcon, label: "Safety Score" },
-        ]
-      : [item],
-  )
+  const items = baseNavItems.flatMap((item) => {
+    if (item.to === "/drives") {
+      return [
+        item,
+        { to: "/charging", icon: ChargerIcon, label: "Charging" },
+        { to: "/safety", icon: ShieldPersonIcon, label: "Safety Score" },
+      ]
+    }
+    if (item.to === "/settings") {
+      return [
+        ...(energy ? [{ to: "/energy", icon: BoltIcon, label: "Energy" }] : []),
+        { to: "/health", icon: VitalSignsIcon, label: "Health" },
+        item,
+      ]
+    }
+    return [item]
+  })
   return items
     .filter((item) => item.to !== "/community" || mode !== "none")
     .map((item) => {
@@ -79,7 +91,8 @@ export function MobileNav({ open, onClose }: MobileNavProps) {
   const { state: connState } = useConnectionStatus()
   const { authRequired, logout } = useAuth()
   const { mode: communityMode } = useCommunityPrefs()
-  const navItems = buildNavItems(communityMode)
+  const energy = useEnergyEnabled()
+  const navItems = buildNavItems(communityMode, energy)
 
   if (!open) return null
 

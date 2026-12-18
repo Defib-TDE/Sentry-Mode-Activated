@@ -36,7 +36,11 @@ const SafetyScore = lazy(() => import("@/pages/SafetyScore"))
 const Community = lazy(() => import("@/pages/Community"))
 const Notifications = lazy(() => import("@/pages/Notifications"))
 const Snapshots = lazy(() => import("@/pages/Snapshots"))
+const Energy = lazy(() => import("@/pages/Energy"))
+const Health = lazy(() => import("@/pages/Health"))
 const Login = lazy(() => import("@/pages/Login"))
+const PreviewEnergy = import.meta.env.DEV ? lazy(() => import("@/pages/PreviewEnergy")) : null
+const PreviewHealth = import.meta.env.DEV ? lazy(() => import("@/pages/PreviewHealth")) : null
 
 type AppState = "loading" | "setup" | "configuring" | "finalizing" | "ready" | "setup_error"
 
@@ -310,6 +314,10 @@ function AppContent() {
             <Route path="/notifications" element={<Notifications />} />
             <Route path="/snapshots" element={<Snapshots />} />
             <Route path="/settings" element={<Settings />} />
+            <Route path="/energy" element={<Energy />} />
+            <Route path="/health" element={<Health />} />
+            {import.meta.env.DEV && PreviewEnergy && <Route path="/preview/energy" element={<PreviewEnergy />} />}
+            {import.meta.env.DEV && PreviewHealth && <Route path="/preview/health" element={<PreviewHealth />} />}
           </Route>
           {import.meta.env.DEV && PreviewCharging && (
             <Route path="/preview/charging" element={<PreviewCharging />} />

@@ -1,4 +1,6 @@
 pub mod auth;
+pub mod energy;
+pub mod power_health;
 pub mod ai_local_actions;
 pub mod ble;
 pub mod degraded;

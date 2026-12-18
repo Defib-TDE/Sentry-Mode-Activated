@@ -8,11 +8,60 @@ import { PiFacts } from "@/components/settings/areas/system/PiFacts"
 import { TemperatureInput } from "@/components/settings/areas/system/TemperatureInput"
 import { useDeviceTools, type DeviceTools } from "@/components/settings/areas/system/useDeviceTools"
 import {
-  AdvancedGroup, AreaActions, RowButton, RowError, RowSwitch, SettingRow, SettingsGroup,
+  AdvancedGroup, AreaActions, Callout, RowButton, RowError, RowSwitch, SettingRow, SettingsGroup,
 } from "@/components/settings/rows/SettingsRows"
 import { useSetting, useTypedSetting } from "@/lib/settings/configDraft"
 import { useUnits } from "@/lib/units"
 import { useSettingsShell } from "../shellContext"
+
+function FlagRow({ settingKey, label, hint }: { settingKey: string; label: string; hint?: string }) {
+  const setting = useSetting(settingKey)
+  const on = ["true", "yes", "1", "on"].includes((setting.value || "").toLowerCase())
+  return (
+    <SettingRow settingKey={settingKey} label={label} hint={hint}>
+      <RowSwitch label={label} checked={on} disabled={!setting.ready} onChange={(next) => setting.set(next ? "true" : "false")} />
+    </SettingRow>
+  )
+}
+
+/** NTP's private /tmp hides resolv.conf on the read-only root. Unset means automatic. */
+function TimesyncdRow() {
+  const setting = useSetting("TIMESYNCD_PRIVATETMP")
+  const off = ["false", "no", "0", "off"].includes((setting.value || "").toLowerCase())
+  return (
+    <SettingRow settingKey="TIMESYNCD_PRIVATETMP" label="NTP on the read-only root"
+      hint="On by itself when /etc/resolv.conf points into /tmp. Turn off to leave timesyncd unchanged.">
+      <RowSwitch label="NTP on the read-only root" checked={!off} disabled={!setting.ready}
+        onChange={(next) => setting.set(next ? "true" : "false")} />
+    </SettingRow>
+  )
+}
+
+function PiExtras() {
+  return (
+    <SettingsGroup title="Car data & Pi extras">
+      <Callout tone="amber">
+        These stay off until you turn them on, except the NTP fix which follows the read-only root layout.
+        The Energy and Health pages use this Pi's login. Health is always in the sidebar.
+      </Callout>
+      <FlagRow settingKey="ENERGY_PAGE_ENABLED" label="Energy page"
+        hint="kWh per drive, Wh/mi, and Sentry drain, from rated range. Adds an Energy item to the sidebar." />
+      <FlagRow settingKey="USB_WATCHDOG_ENABLED" label="USB watchdog"
+        hint="Re-present the drive when the car should be recording and has not touched it for 5 minutes." />
+      <FlagRow settingKey="CLEAN_SHUTDOWN_ENABLED" label="Clean shutdown"
+        hint="Release the gadget, unmount, and detach loops at shutdown, then say next boot whether that finished." />
+      <FlagRow settingKey="SAVETIME_ENABLED" label="Save the clock"
+        hint="Remember the time on disk for a Pi with no RTC battery. The clock only ever moves forward." />
+      <FlagRow settingKey="ARCHIVE_LOW_PRIORITY" label="Low priority archiving"
+        hint="Nice 19 and idle IO, so copying footage yields to the car's writes. Applies on the next archive start." />
+      <TimesyncdRow />
+      <FlagRow settingKey="USB_MAX_CURRENT_ENABLE" label="Pi 5 full USB current"
+        hint="usb_max_current_enable=1. Takes effect after a reboot. Helps when a hub or SSD browns out the Pi." />
+      <TextSetting settingKey="USB_STORAGE_QUIRK" label="USB storage quirk" placeholder="152d:0580:u"
+        hint="Optional. Added to usb-storage.quirks on the next reboot. 152d:0580:u is the JMicron bridge that should use usb-storage instead of UAS. Blank removes only a quirk this setting added." />
+    </SettingsGroup>
+  )
+}
 
 function RestartButton({ tools }: { tools: DeviceTools }) {
   return (
@@ -21,16 +70,17 @@ function RestartButton({ tools }: { tools: DeviceTools }) {
 }
 
 /** A staged text setting with a plain box. */
-function TextSetting({ settingKey, label, placeholder, small, suffix }: {
+function TextSetting({ settingKey, label, placeholder, small, suffix, hint }: {
   settingKey: string
   label: string
   placeholder?: string
   small?: boolean
   suffix?: string
+  hint?: string
 }) {
   const setting = useTypedSetting(settingKey)
   return (
-    <SettingRow settingKey={settingKey} label={label}>
+    <SettingRow settingKey={settingKey} label={label} hint={hint}>
       <RowInput aria-label={label} small={small} suffix={suffix} placeholder={placeholder} value={setting.value}
         disabled={!setting.ready} {...setting.inputProps} />
     </SettingRow>
@@ -68,6 +118,8 @@ export default function SystemArea() {
           </div>
         </SettingRow>
       </SettingsGroup>
+
+      <PiExtras />
 
       {isPi5 && <ClockBattery />}
 

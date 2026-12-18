@@ -185,6 +185,14 @@ export const SETTINGS_META: Record<string, SettingMeta> = {
   analytics_opt_in: pref("security", "Device counting"),
 
   // ── System & Maintenance ──
+  ENERGY_PAGE_ENABLED: live("system", "Energy page", { values: ON_OFF }),
+  USB_WATCHDOG_ENABLED: live("system", "USB watchdog", { values: ON_OFF }),
+  CLEAN_SHUTDOWN_ENABLED: live("system", "Clean shutdown", { values: ON_OFF }),
+  SAVETIME_ENABLED: live("system", "Save the clock", { values: ON_OFF }),
+  ARCHIVE_LOW_PRIORITY: live("system", "Low priority archiving", { values: ON_OFF }),
+  TIMESYNCD_PRIVATETMP: live("system", "NTP on the read-only root", { values: ON_OFF }),
+  USB_MAX_CURRENT_ENABLE: live("system", "Pi 5 USB max current", { values: ON_OFF }),
+  USB_STORAGE_QUIRK: live("system", "USB storage quirk"),
   RTC_BATTERY_ENABLED: setup("system", "RTC battery", { values: ON_OFF }),
   RTC_TRICKLE_CHARGE: setup("system", "Trickle charging", { values: ON_OFF }),
   backup_location: pref("system", "Keep backups on"),

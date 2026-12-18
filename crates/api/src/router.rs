@@ -43,6 +43,8 @@ pub fn build_router(state: AppState) -> Router {
         // Status & config
         .route("/api/health", get(crate::status::liveness))
         .route("/api/status", get(crate::status::get_status))
+        .route("/api/energy", get(crate::energy::get_energy))
+        .route("/api/system/power-health", get(crate::power_health::power_health))
         .route(
             "/api/dashboard-snapshot",
             get(crate::status::dashboard_snapshot),
