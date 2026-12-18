@@ -41,7 +41,7 @@ import { BannerStack, type BannerItem } from "@/components/ui/Banner"
 import { Pill, LiveDot } from "@/components/ui/Pill"
 import type { Halo } from "@/components/ui/StatusTile"
 import type { TireHistoryResponse } from "@/components/dashboard/TirePressureCard"
-import type { BleHealth } from "@/lib/bleHealth"
+import { freshVehicleShiftState, presentBleHealth, type BleHealth } from "@/lib/bleHealth"
 
 const HealthPanel = lazy(() => import("./Health"))
 
@@ -576,7 +576,13 @@ export default function Dashboard() {
         />
       )}
 
-      <CloudStatusBar />
+      <HeroCard
+        status={status}
+        sample={carStatusSample}
+        bleHealth={bleHealth}
+        currentCharge={currentCharge}
+        metric={metric}
+      />
 
       <ActivityTile driveStats={driveStats} archiveCycle={archiveCycle} archiveProgress={archiveProgress}
         processProgress={processProgress} processing={processing} metric={metric} status={status} />
@@ -587,6 +593,8 @@ export default function Dashboard() {
         <StorageTile status={status} breakdown={storageBreakdown} />
         {isAwayActive && <AwayModeTile />}
       </div>
+
+      <CloudStatusBar />
 
       {(carStatusSample?.ts != null ||
         currentCharge?.soc != null ||
@@ -869,6 +877,63 @@ function StorageTile({
   )
 }
 
+function HeroCard({
+  status, sample, bleHealth, currentCharge, metric,
+}: {
+  status: PiStatus
+  sample: CarStatusSample | null
+  bleHealth: BleHealth | null
+  currentCharge: CurrentCharge | null
+  metric: boolean
+}) {
+  const health = presentBleHealth(bleHealth, sample?.seconds_ago ?? null)
+  const shift = freshVehicleShiftState(sample?.shift_state, sample?.shift_state_seconds_ago)
+  const charging = health.severity === "green" && !!currentCharge?.charging
+  const state = charging ? "Charging" : shift === "Drive" || shift === "Reverse" || shift === "Neutral" ? shift : shift === "Park" || health.code === "idle" ? "Park" : "—"
+  const awake = health.code === "idle" ? "Asleep" : health.severity === "green" ? "Awake" : health.label
+  const pct = currentCharge?.soc ?? sample?.battery_pct ?? null
+  const range = currentCharge?.rangeMi
+  const rangeLabel = range == null ? "Range unknown" : metric ? `${Math.round(range * 1.60934)} km` : `${Math.round(range)} mi`
+  const recording = status.cam_last_write_secs != null && status.cam_last_write_secs >= 0 && status.cam_last_write_secs < 180
+  const seen = sample?.seconds_ago
+  const seenLabel = seen == null ? "No recent contact" : seen < 90 ? "Just now" : seen < 3600 ? `${Math.round(seen / 60)} min ago` : `${Math.round(seen / 3600)} h ago`
+  const ring = pct == null ? 0 : Math.max(0, Math.min(100, pct))
+  const c = 2 * Math.PI * 28
+  return (
+    <section aria-label="Car" className="glass-card grid gap-6 p-5 sm:grid-cols-[auto_1fr] sm:items-center sm:p-6">
+      <div className="flex items-center gap-4">
+        <svg viewBox="0 0 72 72" className="hero-ring h-[4.5rem] w-[4.5rem]" aria-hidden>
+          <circle cx="36" cy="36" r="28" fill="none" stroke="currentColor" className="text-slate-500/25" strokeWidth="6" />
+          <circle cx="36" cy="36" r="28" fill="none" className="text-blue-400" stroke="currentColor" strokeWidth="6" strokeLinecap="round"
+            strokeDasharray={c} strokeDashoffset={c - (ring / 100) * c} />
+        </svg>
+        <div>
+          <div className="text-[clamp(2.6rem,6vw,3.5rem)] font-semibold leading-none tracking-tight text-slate-50 tabular-nums">
+            {pct == null ? "—" : `${Math.round(pct)}`}
+            <span className="ml-1 text-2xl font-medium text-slate-400">%</span>
+          </div>
+          <div className="mt-1 text-sm text-slate-400">{rangeLabel}</div>
+        </div>
+      </div>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+        <HeroFact label="State" value={state} />
+        <HeroFact label="Car" value={awake} />
+        <HeroFact label="Sentry" value={recording ? "Recording" : "Quiet"} />
+        <HeroFact label="Last seen" value={seenLabel} />
+      </dl>
+    </section>
+  )
+}
+
+function HeroFact({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-[11px] font-medium uppercase tracking-wide text-slate-500">{label}</dt>
+      <dd className="mt-1 text-base font-semibold text-slate-100">{value}</dd>
+    </div>
+  )
+}
+
 function ActivityTile({ driveStats, archiveCycle, archiveProgress, processProgress, processing, metric, status }: {
   driveStats: DriveStats | null
   archiveCycle: ArchiveCycle | null
@@ -891,7 +956,7 @@ function ActivityTile({ driveStats, archiveCycle, archiveProgress, processProgre
   return (
     <section aria-label="Archive and library" className="glass-card p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 text-base font-semibold text-slate-100"><BoltIcon className="h-5 w-5 text-emerald-400" />{title}</h2>
+        <h2 className="flex items-center gap-2 text-base font-semibold text-slate-100"><BoltIcon className="h-5 w-5 text-blue-400" />{title}</h2>
         {active && <Pill kind="accent"><LiveDot />{archiveProgress ? "Transfer" : processing ? "Processing" : "Working"}</Pill>}
       </div>
       {active && (
@@ -903,9 +968,11 @@ function ActivityTile({ driveStats, archiveCycle, archiveProgress, processProgre
           </div>
         </div>
       )}
-      {driveStats ? (
+      {driveStats && driveStats.processed_count === 0 && driveStats.drives_count === 0 ? (
+        <p className="mt-4 border-t border-white/10 pt-4 text-sm text-slate-400">No clips saved yet. They show up here after the car writes footage and the archive runs.</p>
+      ) : driveStats ? (
         <dl className="mt-4 grid grid-cols-2 gap-4 border-t border-white/10 pt-4 sm:grid-cols-4">
-          <div><dt className="text-xs text-slate-400">Clips</dt><dd className="mt-1 font-semibold text-slate-100">{driveStats.processed_count.toLocaleString()}</dd></div>
+          <div><dt className="text-xs text-slate-400">Clips</dt><dd className="mt-1 text-2xl font-semibold tracking-tight text-slate-100">{driveStats.processed_count.toLocaleString()}</dd></div>
           <div><dt className="text-xs text-slate-400">Drives</dt><dd className="mt-1 font-semibold text-slate-100"><Link to="/drives" className="hover:text-emerald-300">{driveStats.drives_count.toLocaleString()}</Link></dd></div>
           <div><dt className="text-xs text-slate-400">Distance</dt><dd className="mt-1 font-semibold text-slate-100">{(metric ? driveStats.total_distance_km : driveStats.total_distance_mi).toFixed(0)} {metric ? "km" : "mi"}</dd></div>
           <div><dt className="text-xs text-slate-400">FSD</dt><dd className="mt-1 font-semibold"><Link to="/fsd" className="text-emerald-400">{driveStats.fsd_percent}%</Link></dd></div>

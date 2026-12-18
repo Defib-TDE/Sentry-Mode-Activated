@@ -25,21 +25,21 @@
   --color-glass: rgba(255, 255, 255, 0.04);
   --color-glass-border: rgba(255, 255, 255, 0.08);
   --color-glass-hover: rgba(255, 255, 255, 0.07);
-  --color-accent: oklch(0.82 0.18 150);
-  --color-accent-hover: oklch(0.87 0.16 150);
+  --color-accent: oklch(0.68 0.17 255);
+  --color-accent-hover: oklch(0.76 0.15 255);
 
-  /* ── SentryCloud palette: remap blue → green accent ────────────── */
-  --color-blue-50: oklch(0.97 0.04 150);
-  --color-blue-100: oklch(0.94 0.08 150);
-  --color-blue-200: oklch(0.90 0.12 150);
-  --color-blue-300: oklch(0.86 0.15 150);
-  --color-blue-400: oklch(0.82 0.18 150);
-  --color-blue-500: oklch(0.72 0.17 150);
-  --color-blue-600: oklch(0.62 0.16 150);
-  --color-blue-700: oklch(0.52 0.14 150);
-  --color-blue-800: oklch(0.42 0.12 150);
-  --color-blue-900: oklch(0.32 0.08 150);
-  --color-blue-950: oklch(0.22 0.06 150);
+  /* Electric blue. Status greens and ambers stay their own hues. */
+  --color-blue-50: oklch(0.97 0.02 255);
+  --color-blue-100: oklch(0.93 0.04 255);
+  --color-blue-200: oklch(0.88 0.08 255);
+  --color-blue-300: oklch(0.80 0.12 255);
+  --color-blue-400: oklch(0.74 0.15 255);
+  --color-blue-500: oklch(0.62 0.17 255);
+  --color-blue-600: oklch(0.54 0.16 255);
+  --color-blue-700: oklch(0.46 0.14 255);
+  --color-blue-800: oklch(0.36 0.10 255);
+  --color-blue-900: oklch(0.28 0.07 255);
+  --color-blue-950: oklch(0.20 0.05 255);
 
   /* ── SentryCloud backgrounds: darken slate scale ───────────────── */
   --color-slate-950: #07090c;
@@ -69,20 +69,17 @@ html[data-style="liquid"] {
    faint accent glow near the top. */
 html[data-style="liquid"] body {
   background:
-    radial-gradient(900px 420px at 78% -8%, color-mix(in srgb, var(--color-accent) 7%, transparent), transparent 70%),
-    #07090c;
+    radial-gradient(720px 360px at 100% -10%, color-mix(in srgb, var(--color-accent) 16%, transparent), transparent 70%),
+    var(--color-slate-950);
   background-attachment: fixed;
 }
 html[data-style="liquid"] .glass-card {
-  background: var(--holiday-snow, none), linear-gradient(150deg,
-    rgb(255 255 255 / var(--lg-glass, 0.02)),
-    rgb(255 255 255 / calc(var(--lg-glass, 0.02) * 0.4)) 55%,
-    rgb(255 255 255 / calc(var(--lg-glass, 0.02) * 0.55)));
-  border: 1px solid rgb(255 255 255 / calc(var(--lg-glass, 0.02) * 1.3));
+  background: var(--surface-card);
+  border: 1px solid var(--line);
   border-radius: 1.5rem;
-  backdrop-filter: blur(22px) saturate(185%);
-  -webkit-backdrop-filter: blur(22px) saturate(185%);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / calc(var(--lg-glass, 0.02) * 3)), inset 0 -1px 1px rgba(255, 255, 255, 0.05), 0 12px 34px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 html[data-style="liquid"] .glass-sidebar {
   background: rgba(255, 255, 255, 0.055);
@@ -306,8 +303,65 @@ html[data-holiday] ::-webkit-scrollbar-thumb:hover { background: rgb(185 28 28 /
 /* Headings use Inter (matching SentryCloud) */
 h1, h2, h3, h4, h5, h6 {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  font-weight: 600;
-  letter-spacing: -0.03em;
+  font-weight: 650;
+  letter-spacing: -0.04em;
+}
+
+main h1 {
+  font-size: clamp(2rem, 4.6vw, 2.75rem);
+  line-height: 1.05;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: left center;
+}
+main[data-scrolled="1"] h1 {
+  transform: scale(0.86);
+}
+
+.phone-tabbar {
+  background: color-mix(in srgb, var(--color-slate-950) 78%, transparent);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+}
+
+.hero-ring {
+  transform: rotate(-90deg);
+  transform-origin: 50% 50%;
+}
+.hero-ring circle {
+  transition: stroke-dashoffset 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes page-enter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+.page-enter { animation: page-enter 280ms cubic-bezier(0.22, 1, 0.36, 1); }
+
+button:active, a:active, summary:active {
+  transform: scale(0.98);
+}
+@media (prefers-reduced-motion: reduce) {
+  button:active, a:active, summary:active, main[data-scrolled="1"] h1 { transform: none; }
+  .hero-ring circle { transition: none; }
+}
+
+html {
+  --surface-card: rgba(16, 18, 22, 0.78);
+  --line: rgba(255, 255, 255, 0.08);
+  --shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
+}
+html[data-theme="black"] {
+  --color-slate-950: #000;
+  --color-slate-900: #000;
+  --color-slate-800: #0a0a0a;
+  --surface-card: rgba(8, 8, 8, 0.94);
+  --line: rgba(255, 255, 255, 0.07);
+  --shadow: none;
+}
+html[data-theme="light"] {
+  --surface-card: rgba(255, 255, 255, 0.86);
+  --line: rgba(16, 18, 22, 0.08);
+  --shadow: 0 14px 32px rgba(16, 18, 22, 0.06);
 }
 
 body {
@@ -365,12 +419,12 @@ code, pre, .font-mono {
 
 /* ── Glassmorphism card utility ─────────────────────────────────── */
 .glass-card {
-  background: var(--holiday-snow, none), linear-gradient(180deg, #10141b 0%, #0b0e13 100%);
+  background: var(--surface-card);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  border: 1px solid #1e242f;
-  border-radius: 14px;
-  box-shadow: 0 2px 16px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+  border-radius: 1.5rem;
+  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
 /* A card borrowed by Settings, drawn flat inside a group's box: the group
@@ -385,10 +439,12 @@ html[data-style="liquid"] .settings-flat .glass-card {
   -webkit-backdrop-filter: none;
 }
 
+.glass-card-hover {
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
 .glass-card-hover:hover {
-  background: var(--holiday-snow, none), linear-gradient(180deg, #161b24 0%, #10141b 100%);
-  border-color: #2a3140;
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  border-color: color-mix(in srgb, var(--color-accent) 32%, var(--line));
+  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 /* Glass sidebar */

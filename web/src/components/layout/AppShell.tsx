@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { Outlet, useLocation } from "react-router-dom"
 import { ThemeToggle } from "./ThemeToggle"
 import { Sidebar } from "./Sidebar"
@@ -51,7 +51,17 @@ export function AppShell() {
     }
   }, [])
 
-  const fullBleed = useLocation().pathname.startsWith("/viewer")
+  const { pathname } = useLocation()
+  const fullBleed = pathname.startsWith("/viewer")
+  const mainRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const main = mainRef.current
+    if (!main) return
+    const onScroll = () => { main.dataset.scrolled = main.scrollTop > 16 ? "1" : "" }
+    onScroll()
+    main.addEventListener("scroll", onScroll, { passive: true })
+    return () => main.removeEventListener("scroll", onScroll)
+  }, [])
 
   return (
     <ConnectionProvider>
@@ -80,6 +90,7 @@ export function AppShell() {
           <HolidayTheme />
 
           <main
+            ref={mainRef}
             data-holiday-cards={fullBleed ? undefined : ""}
             className={cn(
               "flex-1 overflow-y-auto transition-all duration-300",
@@ -103,7 +114,7 @@ export function AppShell() {
             {/* Bound card width on wide or zoomed-out viewports. The Viewer is
                 a video player, not a page of cards: it takes the whole window,
                 less whatever the connection banner needs while it is up. */}
-            <div className={cn("w-full @container", fullBleed ? "mx-auto flex min-h-0 flex-1 flex-col p-2 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:p-3 md:pb-3" : "max-w-[min(100%,1600px)] p-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:p-6 md:pb-8")}>
+            <div key={pathname} className={cn("page-enter w-full @container", fullBleed ? "mx-auto flex min-h-0 flex-1 flex-col p-2 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:p-3 md:pb-3" : "max-w-[min(100%,1600px)] p-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:p-6 md:pb-8")}>
               <ConnectionBanner />
               <Outlet />
             </div>

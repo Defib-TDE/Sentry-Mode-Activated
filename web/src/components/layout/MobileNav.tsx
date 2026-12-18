@@ -33,7 +33,7 @@ export function MobileNav() {
       )}
       <nav
         aria-label="Primary"
-        className="fixed inset-x-0 bottom-0 z-[700] border-t border-white/10 bg-slate-950/90 px-1 backdrop-blur-xl md:hidden"
+        className="phone-tabbar fixed inset-x-0 bottom-0 z-[700] border-t border-white/10 px-1 md:hidden"
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
         <ul className="grid grid-cols-5">

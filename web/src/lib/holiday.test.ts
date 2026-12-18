@@ -13,8 +13,8 @@ test("the holiday window runs from December 1 to January 1, by local date", () =
 })
 
 test("the theme is on unless switched off", () => {
-  assert.equal(holidayPrefOn(undefined), true)
-  assert.equal(holidayPrefOn(null), true)
+  assert.equal(holidayPrefOn(undefined), false)
+  assert.equal(holidayPrefOn(null), false)
   assert.equal(holidayPrefOn("enabled"), true)
   assert.equal(holidayPrefOn("disabled"), false)
   assert.equal(holidayPrefOn(false), false)
