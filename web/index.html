@@ -12,11 +12,11 @@
     <meta name="theme-color" content="#07090c" />
     <script>
       try {
-        var allowed = ["light", "dark", "black"]
+        var allowed = ["light", "dark", "black", "midnight", "graphite"]
         var queryTheme = new URLSearchParams(location.search).get("theme")
         var stored = localStorage.getItem("sentryusb-theme")
         var theme = allowed.indexOf(queryTheme) >= 0 ? queryTheme : (allowed.indexOf(stored) >= 0 ? stored : (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"))
-        var colors = { light: "#f2f4f7", dark: "#07080c", black: "#000000" }
+        var colors = { light: "#f3f5f8", dark: "#07090c", black: "#000000", midnight: "#070b18", graphite: "#121417" }
         document.documentElement.dataset.theme = theme
         document.querySelector('meta[name="theme-color"]').setAttribute("content", colors[theme])
       } catch (e) {}

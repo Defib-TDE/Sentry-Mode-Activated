@@ -456,6 +456,14 @@ html[data-style="liquid"] .settings-flat .glass-card {
   box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
+/* Desktop nav. 13.25rem fits the title and the longest status line. */
+.app-frame { --sidebar-w: 13.25rem; }
+.app-frame[data-sidebar="collapsed"] { --sidebar-w: 4rem; }
+@media (min-width: 768px) {
+  .app-frame .glass-sidebar { width: var(--sidebar-w); transition: width 280ms ease; }
+  .app-frame > main { margin-left: var(--sidebar-w); transition: margin-left 280ms ease; }
+}
+
 /* Glass sidebar */
 .glass-sidebar {
   background: rgba(7, 9, 12, 0.92);
@@ -1012,5 +1020,54 @@ html[data-style="liquid"] .setup-wizard-glass {
   .modal-card, .setup-wizard-glass, html[data-style="liquid"] .modal-card, html[data-style="liquid"] .setup-wizard-glass { background: #101720; backdrop-filter: none; }
 }
 /* Viewer: a camera's loading mark appears only if the wait lasts, so quick seeks do not flash it. */
+html[data-theme="midnight"] {
+  --color-slate-950: #070b18;
+  --color-slate-900: #0e1526;
+  --color-slate-800: #152033;
+  --color-slate-700: #1c2940;
+  --color-slate-600: #8b97b3;
+  --color-slate-500: #9aa6c2;
+  --color-slate-400: #a8b3cb;
+  --color-slate-300: #c5cde0;
+  --color-slate-200: #dce3f0;
+  --color-slate-100: #e8edf7;
+  --color-slate-50: #f4f7fc;
+  --surface-card: rgba(14, 21, 38, 0.86);
+  --line: rgba(180, 200, 255, 0.12);
+  --shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
+}
+html[data-theme="graphite"] {
+  --color-slate-950: #121417;
+  --color-slate-900: #1a1d22;
+  --color-slate-800: #23272e;
+  --color-slate-700: #2c313a;
+  --color-slate-600: #8d939e;
+  --color-slate-500: #9aa0aa;
+  --color-slate-400: #b0b6c0;
+  --color-slate-300: #c8ced6;
+  --color-slate-200: #dde1e7;
+  --color-slate-100: #eceff3;
+  --color-slate-50: #f6f7f9;
+  --surface-card: rgba(28, 31, 36, 0.94);
+  --line: rgba(255, 255, 255, 0.08);
+  --shadow: 0 14px 36px rgba(0, 0, 0, 0.32);
+}
+html[data-radius="medium"] .glass-card { border-radius: 0.9rem; }
+html[data-radius="sharp"] .glass-card,
+html[data-radius="sharp"] .rounded-3xl,
+html[data-radius="sharp"] .rounded-2xl { border-radius: 0.5rem; }
+html[data-card="solid"] .glass-card {
+  background: var(--color-slate-900);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html[data-density="compact"] .page-enter { padding: 0.75rem; }
+html[data-density="compact"] .glass-card { padding-top: 0.85rem; padding-bottom: 0.85rem; }
+html[data-font="s"] { font-size: 15px; }
+html[data-font="l"] { font-size: 18px; }
+button.bg-blue-500,
+a.bg-blue-500,
+span.bg-blue-500 { color: var(--accent-on, #fff); }
+
 .viewer-buffering { animation: viewer-buffering-in .2s ease-out .4s both; }
 @keyframes viewer-buffering-in { from { opacity: 0; } to { opacity: 1; } }

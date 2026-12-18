@@ -342,7 +342,7 @@ fn setup_is_finished() -> bool {
 /// Axum middleware for authentication.
 pub async fn auth_middleware(
     axum::extract::State(auth): axum::extract::State<AuthState>,
-    req: Request,
+    mut req: Request,
     next: Next,
 ) -> Response {
     let path = req.uri().path().to_string();
@@ -385,6 +385,12 @@ pub async fn auth_middleware(
         "/api/auth/check",
     ];
     if EXEMPT_ALWAYS.contains(&path.as_str()) {
+        // The login page and the setup wizard need a status reply before
+        // anyone has signed in. A remote caller who has not signed in does
+        // not get the Pi's addresses, network name, or hostname.
+        if path == "/api/status" && !has_valid_session(&auth, &req) {
+            req.extensions_mut().insert(crate::status::RedactNetworkIdents);
+        }
         return next.run(req).await;
     }
 
@@ -905,5 +911,39 @@ mod media_gate_tests {
             "[::1]:9".parse().unwrap(),
         ));
         assert_eq!(app(&auth_on).oneshot(local).await.unwrap().status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn remote_status_without_a_session_is_marked_for_redaction() {
+        use axum::middleware::from_fn_with_state;
+        use axum::routing::get;
+        let auth = auth("defib", "secret");
+        let app = || {
+            axum::Router::new()
+                .route("/api/status", get(|req: Request| async move {
+                    req.extensions().get::<crate::status::RedactNetworkIdents>().is_some().to_string()
+                }))
+                .layer(from_fn_with_state(auth.clone(), auth_middleware))
+        };
+        let send = |peer: &str, cookie: Option<String>| {
+            let app = app();
+            let peer = peer.to_string();
+            async move {
+                let mut builder = Request::builder().uri("/api/status");
+                if let Some(cookie) = cookie {
+                    builder = builder.header("cookie", cookie);
+                }
+                let mut req = builder.body(Body::empty()).unwrap();
+                req.extensions_mut().insert(axum::extract::ConnectInfo::<std::net::SocketAddr>(peer.parse().unwrap()));
+                let res = app.oneshot(req).await.unwrap();
+                let bytes = axum::body::to_bytes(res.into_body(), 64).await.unwrap();
+                String::from_utf8(bytes.to_vec()).unwrap()
+            }
+        };
+        assert_eq!(send("192.168.4.2:9", None).await, "true");
+        assert_eq!(send("127.0.0.1:9", None).await, "false");
+        assert_eq!(send("[::1]:9", None).await, "false");
+        let token = auth.create_session().unwrap();
+        assert_eq!(send("192.168.4.2:9", Some(format!("sentryusb_session={token}"))).await, "false");
     }
 }

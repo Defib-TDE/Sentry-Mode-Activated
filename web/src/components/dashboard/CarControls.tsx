@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { useUnits } from "@/lib/units"
+import { ClimateFavorites } from "@/components/dashboard/ClimateFavorites"
 
 type Command = "climate_on" | "climate_off" | "set_temp" | "sentry_on" | "sentry_off" | "charge_port_open" | "charge_port_close"
 type Sheet = "climate" | "sentry" | "port" | null
@@ -164,7 +165,13 @@ export function CarControls({
                   {hvacOn == null ? "The cabin state is unknown. " : hvacOn ? "The cabin is heating or cooling. " : "The cabin is idle. "}
                   This may wake the car.
                 </p>
-                <div className="mt-6 flex items-center justify-center gap-6">
+                <ClimateFavorites
+                  tempF={tempF}
+                  unitsLoaded={unitsLoaded}
+                  cabinC={cabinC}
+                  onPick={(celsius) => setCabinC(clampC(celsius))}
+                />
+                <div className="mt-4 flex items-center justify-center gap-6">
                   <Round label="Lower temperature" onClick={() => step(-1)}>−</Round>
                   <div className="min-w-[7rem] text-center">
                     <div className="text-5xl font-semibold tabular-nums tracking-tight text-slate-50">{shown == null ? "—" : formatTemp(shown)}</div>

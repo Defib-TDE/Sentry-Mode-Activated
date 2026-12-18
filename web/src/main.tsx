@@ -1,6 +1,9 @@
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
+import { applyStoredAppearance } from "./lib/appearance"
 import "./index.css"
+
+applyStoredAppearance()
 import App from "./App"
 import { DeveloperWatermark } from "./components/layout/DeveloperBuild"
 

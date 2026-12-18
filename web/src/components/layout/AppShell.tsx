@@ -67,7 +67,7 @@ export function AppShell() {
     <ConnectionProvider>
       <AwayModeProvider>
         <KeepAwakeProvider>
-        <div className="flex h-full">
+        <div className="app-frame flex h-full" data-sidebar={sidebarCollapsed ? "collapsed" : "expanded"}>
           <div className="hidden md:block">
             <Sidebar
               collapsed={sidebarCollapsed}
@@ -93,9 +93,7 @@ export function AppShell() {
             ref={mainRef}
             data-holiday-cards={fullBleed ? undefined : ""}
             className={cn(
-              "flex-1 overflow-y-auto transition-all duration-300",
-              "md:ml-56",
-              sidebarCollapsed && "md:ml-16",
+              "flex-1 overflow-y-auto",
               fullBleed && "flex flex-col"
             )}
           >

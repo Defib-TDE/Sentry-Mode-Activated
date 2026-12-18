@@ -42,7 +42,7 @@ pub fn build_router(state: AppState) -> Router {
     let api = Router::new()
         // Status & config
         .route("/api/health", get(crate::status::liveness))
-        .route("/api/status", get(crate::status::get_status))
+        .route("/api/status", get(crate::status::get_status_http))
         .route("/api/energy", get(crate::energy::get_energy))
         .route("/api/system/power-health", get(crate::power_health::power_health))
         .route(
@@ -102,6 +102,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/system/health-check", get(crate::healthcheck::health_check))
         // System
         .route("/api/system/reboot", post(crate::system::reboot))
+        .route(
+            "/api/system/fleet-bridge",
+            get(crate::fleet_bridge::get_settings).put(crate::fleet_bridge::save_settings),
+        )
         .route("/api/system/shutdown", post(crate::system::shutdown))
         .route("/api/system/toggle-drives", post(crate::system::toggle_drives))
         .route("/api/system/keep-accessory", post(crate::keep_accessory::set_keep_accessory))
