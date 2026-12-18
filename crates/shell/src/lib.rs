@@ -4,6 +4,7 @@ use anyhow::{bail, Result};
 use tokio::process::Command;
 use tracing::debug;
 
+pub mod command_followup;
 mod journal;
 mod power;
 

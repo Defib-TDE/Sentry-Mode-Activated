@@ -84,6 +84,14 @@ async fn ble(state: AppState, verb: &'static str) -> (StatusCode, Json<serde_jso
     match sentryusb_shell::run_with_timeout(std::time::Duration::from_secs(30), "/root/bin/sentryusb-ble-action", &[verb]).await {
         Ok(_) => {
             crate::ble::invalidate_latest_sample();
+            let command = match verb {
+                "sentry-on" => "sentry_on",
+                "sentry-off" => "sentry_off",
+                "charge-port-open" => "charge_port_open",
+                "charge-port-close" => "charge_port_close",
+                other => other,
+            };
+            crate::ble::arm_confirmation(command, None).await;
             (StatusCode::OK, Json(serde_json::json!({ "ok": true, "state": "sent" })))
         }
         Err(e) => crate::json_error(StatusCode::BAD_GATEWAY, &format!("The car did not accept the command: {e:#}")),

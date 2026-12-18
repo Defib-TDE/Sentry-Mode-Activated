@@ -89,11 +89,7 @@ pub async fn climate_action(
     {
         Ok(_) => {
             crate::ble::invalidate_latest_sample();
-            let _ = sentryusb_shell::run(
-                "systemctl",
-                &["kill", "-s", "SIGUSR1", "sentryusb-telemetry"],
-            )
-            .await;
+            crate::ble::arm_confirmation(&req.action, req.value).await;
             (StatusCode::OK, Json(serde_json::json!({ "ok": true })))
         }
         Err(e) => crate::json_error(

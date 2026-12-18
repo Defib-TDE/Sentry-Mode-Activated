@@ -214,7 +214,14 @@ async fn send_verb(state: AppState, verb: &'static str, what: &str) -> Response 
         Ok(_) => {
             crate::ble::invalidate_latest_sample();
             crate::charging::invalidate_latest_charge();
-            let _ = sentryusb_shell::run("systemctl", &["kill", "-s", "SIGUSR1", "sentryusb-telemetry"]).await;
+            let command = match verb {
+                "sentry-on" => "sentry_on",
+                "sentry-off" => "sentry_off",
+                "charge-port-open" => "charge_port_open",
+                "charge-port-close" => "charge_port_close",
+                other => other,
+            };
+            crate::ble::arm_confirmation(command, None).await;
             Json(json!({ "ok": true })).into_response()
         }
         Err(e) => error(StatusCode::BAD_GATEWAY, &format!("The {what} command failed: {e}")),

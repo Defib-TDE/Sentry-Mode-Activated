@@ -742,6 +742,31 @@ pub(crate) fn invalidate_latest_sample() {
     *LAST_BUILT_SAMPLE.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
 
+/// Ask the sampler to re-read just this command's category, soon.
+/// The steady poll is left alone. SIGUSR2 only wakes the sampler; it does
+/// not request the full-state poll that SIGUSR1 does.
+pub(crate) async fn arm_confirmation(command: &str, temp_c: Option<f64>) {
+    use sentryusb_shell::command_followup::{self, PATH};
+    let now = command_followup::unix_now();
+    if let Some(plan) = command_followup::plan(command, temp_c, now) {
+        if let Err(e) = command_followup::save(std::path::Path::new(PATH), plan) {
+            tracing::warn!("command confirmation was not armed ({e})");
+        }
+        let _ = sentryusb_shell::run(
+            "systemctl",
+            &["kill", "-s", "SIGUSR2", "sentryusb-telemetry"],
+        )
+        .await;
+    }
+}
+
+pub(crate) fn confirmation_pending() -> bool {
+    sentryusb_shell::command_followup::load(std::path::Path::new(
+        sentryusb_shell::command_followup::PATH,
+    ))
+    .is_some()
+}
+
 /// A tire's latest pressure and the time it was measured. Parked, TPMS
 /// sensors sleep and the car keeps reporting the last pressure it heard, so
 /// the time is the car's own "last seen" time for that sensor; the poll time
@@ -802,6 +827,9 @@ pub(crate) async fn latest_car_sample(s: &AppState) -> Option<serde_json::Value>
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
         - LATEST_SAMPLE_WINDOW_SECS;
+    if confirmation_pending() {
+        invalidate_latest_sample();
+    }
     let result = LATEST_SAMPLE_CACHE
         .get((), move || {
         // The outer Option distinguishes read failure from a successful empty result.
