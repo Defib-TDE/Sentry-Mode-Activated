@@ -52,6 +52,8 @@ pub mod snapshots;
 pub mod keep_accessory;
 pub mod charging;
 pub mod climate;
+pub mod car_controls;
+pub mod wifi_manage;
 pub mod storage_repair;
 pub mod profile;
 pub mod wifi_firmware;

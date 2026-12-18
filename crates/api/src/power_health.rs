@@ -210,6 +210,21 @@ fn driver_name(link: &Path) -> Option<String> {
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
 }
 
+const REBOOT_REASON: &str = "/mutable/.reboot-reason";
+
+/// Record which part of SentryUSB asked for a reboot, before `reboot` runs.
+/// The next boot's shutdown trace prints it. The text is a short label, not a path or a secret.
+pub fn record_reboot_request(initiator: &str) {
+    let initiator = initiator.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == ' ').take(80).collect::<String>();
+    let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%:z");
+    let line = format!("===== {now} [reboot-request] initiator={initiator} =====\n");
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(SHUTDOWN_LOG) {
+        let _ = std::io::Write::write_all(&mut file, line.as_bytes());
+    }
+    let _ = std::fs::write(REBOOT_REASON, format!("{initiator}\n"));
+    tracing::info!("reboot requested by {initiator}");
+}
+
 pub(crate) fn shutdown_report(log: &str) -> Value {
     let line = log.lines().rev().find(|l| l.contains("previous shutdown:"));
     let summary = line.unwrap_or("").trim();

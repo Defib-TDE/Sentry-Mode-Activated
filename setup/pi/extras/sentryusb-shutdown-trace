@@ -28,6 +28,13 @@ case "$1" in
       echo "===== $(date -Is) [boot] boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime)s ====="
       if [ -f "$MARK" ]; then echo "previous shutdown: reached late-stage marker: $(cat "$MARK")"; rm -f "$MARK"
       else echo "previous shutdown: NO late-stage marker (power loss, or stall/hard cut before /mutable unmount)"; fi
+      if [ -f /mutable/.reboot-reason ]; then
+        echo "reboot initiator: $(head -n 1 /mutable/.reboot-reason)"
+        rm -f /mutable/.reboot-reason
+      else
+        echo "reboot initiator: not recorded by SentryUSB (no update, storage repair, Settings reboot, or auto-update). A clean shutdown with no initiator is car power, the power button, or a reboot from outside this fork."
+      fi
+      if [ -f /mutable/journal-lastboot.log ]; then echo "previous boot journal: /mutable/journal-lastboot.log ($(stat -c %s /mutable/journal-lastboot.log) bytes)"; else echo "previous boot journal: not saved (the late shutdown stage did not run)"; fi
       echo "xfs kernel lines this boot:"; dmesg 2>/dev/null | grep -i xfs | cut -c1-200
     } >> "$LOG" 2>&1
     ;;

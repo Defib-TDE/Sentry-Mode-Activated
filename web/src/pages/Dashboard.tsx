@@ -32,6 +32,7 @@ import { wsClient } from "@/lib/ws"
 import { formatUptime, formatBytes, formatTemp } from "@/lib/utils"
 import { useUnits } from "@/lib/units"
 import { CloudStatusBar } from "@/components/CloudStatusBar"
+import { CarControls } from "@/components/dashboard/CarControls"
 import {
   CarStatusCard,
   type CarStatusSample,
@@ -582,6 +583,12 @@ export default function Dashboard() {
         bleHealth={bleHealth}
         currentCharge={currentCharge}
         metric={metric}
+      />
+
+      <CarControls
+        sentryQuiet={status.cam_last_write_secs == null || status.cam_last_write_secs < 0 || status.cam_last_write_secs >= 180}
+        limit={currentCharge?.limitSoc ?? null}
+        amps={currentCharge?.chargingAmps ?? null}
       />
 
       <ActivityTile driveStats={driveStats} archiveCycle={archiveCycle} archiveProgress={archiveProgress}

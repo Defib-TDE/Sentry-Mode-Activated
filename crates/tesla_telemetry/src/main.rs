@@ -939,6 +939,7 @@ async fn tick(
                             trunk_open: bc.trunk_open,
                             ..Default::default()
                         });
+                        let _ = std::fs::write("/mutable/sentryusb-bc-seen", format!("{}\n", bc.sample.ts));
                         persist(conn, bc.sample);
                         (p, awake)
                     }
@@ -1353,10 +1354,12 @@ async fn tick(
                         }
                         *last_location_poll = Some(tick_now);
                         info!(
-                            "state-poll: location gps=({}, {})",
-                            la.map(|v| format!("{v:.6}")).unwrap_or_else(|| "?".into()),
-                            lo.map(|v| format!("{v:.6}")).unwrap_or_else(|| "?".into()),
+                            "state-poll: location gps={}",
+                            if la.is_some() && lo.is_some() { "present" } else { "absent" }
                         );
+                        if sample_ble::location_log_opt_in() && la.is_some() {
+                            debug!("state-poll: gps redacted");
+                        }
                         // Expose the current fix for the web UI's "Use
                         // current location" button (sets the home geofence).
                         // Best-effort; tiny JSON on the writable /mutable.

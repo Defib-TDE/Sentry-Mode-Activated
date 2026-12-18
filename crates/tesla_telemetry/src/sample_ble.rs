@@ -12,7 +12,7 @@ use anyhow::Result;
 use sentryusb_tesla_ble::{
     keys::KeyPair, manager::PersistentSession, proto::car_server,
 };
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::sample::{
     BodyControllerSample, ChargeDetail, ChargeResult, ChargingState, ClimateDetail, ClimateResult,
@@ -154,17 +154,17 @@ pub async fn sample_drive_ble(session: &PersistentSession) -> Result<DriveResult
     };
     let meta = build_meta(drive.timestamp.as_ref(), started);
 
-    // Log address freshness so a bundle shows whether Tesla is
-    // returning it on this poll vs leaving it out.
-    match &location_name {
-        Some(n) => info!(
-            "state-poll: drive=ok({}ms) location=\"{}\" via in-process BLE",
-            elapsed, n
-        ),
-        None => info!(
-            "state-poll: drive=ok({}ms) location=<absent> via in-process BLE",
-            elapsed
-        ),
+    // Presence only. The street address is never written at info, and a
+    // debug opt-in still redacts it.
+    info!(
+        "state-poll: drive=ok({}ms) location={} via in-process BLE",
+        elapsed,
+        if location_name.is_some() { "present" } else { "absent" }
+    );
+    if location_log_opt_in() {
+        if let Some(name) = &location_name {
+            debug!("state-poll: location redacted ({} chars)", name.chars().count());
+        }
     }
 
     use car_server::drive_state as ds;
@@ -203,6 +203,12 @@ pub async fn sample_drive_ble(session: &PersistentSession) -> Result<DriveResult
         meta,
         detail,
     })
+}
+
+/// True only when the owner set `SENTRYUSB_LOG_LOCATION=1`. Even then the
+/// log names the length of an address, never the address or coordinates.
+pub fn location_log_opt_in() -> bool {
+    std::env::var("SENTRYUSB_LOG_LOCATION").ok().as_deref() == Some("1")
 }
 
 /// Emit a one-line summary of live drive + navigation detail. Logged only

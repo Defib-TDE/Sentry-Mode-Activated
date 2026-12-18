@@ -13,6 +13,7 @@ use crate::router::AppState;
 
 /// POST /api/system/reboot
 pub async fn reboot() -> (StatusCode, Json<serde_json::Value>) {
+    crate::power_health::record_reboot_request("settings-reboot");
     tokio::spawn(async { let _ = sentryusb_shell::run("reboot", &[]).await; });
     crate::json_ok()
 }

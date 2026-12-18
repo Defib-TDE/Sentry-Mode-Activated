@@ -25,6 +25,9 @@ export default function More() {
         </div>
         <ThemeToggle />
       </div>
+      <p className="glass-card px-4 py-3 text-sm text-slate-300">
+        Add Sentry USB to your home screen from the browser share menu. It opens full screen on this Wi-Fi or the Pi hotspot, and shows an offline page when the Pi cannot be reached.
+      </p>
       <ul className="grid gap-2 sm:grid-cols-2">
         {LINKS.map((item) => (
           <li key={item.to}>
