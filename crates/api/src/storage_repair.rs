@@ -1476,6 +1476,7 @@ async fn run_repair(
     // probe and USB enable wait for the reboot.
     tokio::time::sleep(REBOOT_COUNTDOWN).await;
     tracing::info!("[storage-repair] repair complete — rebooting");
+    crate::power_health::record_reboot_request("storage-repair");
     let r = run_capture(t, "reboot", &[]).await;
     if !r.ok {
         log.cmd("reboot", "reboot", &r);

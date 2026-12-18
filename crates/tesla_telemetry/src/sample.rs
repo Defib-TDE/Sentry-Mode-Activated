@@ -305,6 +305,11 @@ pub struct BodyControllerSample {
     /// recording (e.g. charging with Sentry off), so this is the only
     /// awake indicator that survives a sampler restart mid-charge.
     pub awake: Option<bool>,
+    /// VCSEC lock and closures. Already in the body-controller reply.
+    pub locked: Option<bool>,
+    pub door_open: Option<bool>,
+    pub frunk_open: Option<bool>,
+    pub trunk_open: Option<bool>,
 }
 
 /// A single point-in-time observation, in the shape the DB writer

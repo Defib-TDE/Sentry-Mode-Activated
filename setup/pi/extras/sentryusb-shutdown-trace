@@ -1,0 +1,51 @@
+#!/bin/bash
+# Shutdown trace. Modes: boot | early | late
+# Opt-in via CLEAN_SHUTDOWN_ENABLED. The late stage writes /mutable/.shutdown-trace-clean;
+# the next boot reports whether that marker was present.
+LOG=/mutable/shutdown-trace.log
+MARK=/mutable/.shutdown-trace-clean
+mountpoint -q /mutable || exit 0
+snap() {
+  {
+    echo "===== $(date -Is) [$1] uptime=$(cut -d' ' -f1 /proc/uptime)s ====="
+    echo "--- mounts of interest"
+    timeout 5 findmnt -rn -o TARGET,SOURCE,FSTYPE | grep -E '/backingfiles|^/mutable|loop|/mnt/|/tmp/snapshots|autofs'
+    echo "--- losetup -a"; timeout 5 losetup -a
+    echo "--- gadget"; for f in /sys/kernel/config/usb_gadget/*/UDC; do [ -e "$f" ] && echo "$f: $(cat "$f")"; done
+    echo "--- fuser -vm /backingfiles"; timeout 10 fuser -vm /backingfiles 2>&1
+    for t in $(losetup -nO NAME,BACK-FILE 2>/dev/null | awk '$2 ~ "^/backingfiles/" {print $1}'); do
+      m=$(findmnt -rn -o TARGET -S "$t" | head -1); [ -n "$m" ] && { echo "--- fuser -vm $m ($t)"; timeout 10 fuser -vm "$m" 2>&1; }
+    done
+    echo "--- systemctl list-jobs"; timeout 8 systemctl list-jobs --no-pager 2>&1
+    echo "--- running services (sentryusb/autofs/archive)"; timeout 8 systemctl list-units --no-legend --state=active,deactivating 'sentryusb*' autofs.service 2>&1 | cut -c1-120
+  } >> "$LOG" 2>&1
+}
+case "$1" in
+  boot)
+    # trim an oversized log
+    [ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -gt 2000000 ] && tail -c 500000 "$LOG" > "$LOG.tmp" && mv -f "$LOG.tmp" "$LOG"
+    {
+      echo "===== $(date -Is) [boot] boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime)s ====="
+      if [ -f "$MARK" ]; then echo "previous shutdown: reached late-stage marker: $(cat "$MARK")"; rm -f "$MARK"
+      else echo "previous shutdown: NO late-stage marker (power loss, or stall/hard cut before /mutable unmount)"; fi
+      if [ -f /mutable/.reboot-reason ]; then
+        echo "reboot initiator: $(head -n 1 /mutable/.reboot-reason)"
+        rm -f /mutable/.reboot-reason
+      else
+        echo "reboot initiator: not recorded by SentryUSB (no update, storage repair, Settings reboot, or auto-update). A clean shutdown with no initiator is car power, the power button, or a reboot from outside this fork."
+      fi
+      if [ -f /mutable/journal-lastboot.log ]; then echo "previous boot journal: /mutable/journal-lastboot.log ($(stat -c %s /mutable/journal-lastboot.log) bytes)"; else echo "previous boot journal: not saved (the late shutdown stage did not run)"; fi
+      echo "xfs kernel lines this boot:"; dmesg 2>/dev/null | grep -i xfs | cut -c1-200
+    } >> "$LOG" 2>&1
+    ;;
+  early) snap "early: shutdown begun, services still up" ;;
+  late)
+    snap "late: after clean-release, before unmounts"
+    [ -f /mutable/journal-lastboot.log ] && mv -f /mutable/journal-lastboot.log /mutable/journal-lastboot.log.prev
+    timeout 20 journalctl -b --no-pager -o short-precise > /mutable/journal-lastboot.log 2>&1
+    echo "$(date -Is) boot_id=$(cat /proc/sys/kernel/random/boot_id)" > "$MARK"
+    echo "$(date -Is) [late] journal dumped to /mutable/journal-lastboot.log ($(stat -c %s /mutable/journal-lastboot.log) bytes), marker written" >> "$LOG"
+    sync -f /mutable 2>/dev/null || sync
+    ;;
+esac
+exit 0

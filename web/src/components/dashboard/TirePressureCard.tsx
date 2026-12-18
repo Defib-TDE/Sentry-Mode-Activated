@@ -47,6 +47,9 @@ export interface TirePoint {
 export interface TireHistoryResponse {
   points: TirePoint[]
   days: number
+  /** Newest sample only. The chart waits for the full series. */
+  summary?: boolean
+  count?: number
 }
 
 interface TirePressureCardProps {

@@ -76,7 +76,7 @@ test('Viewer shows the clock time of the moment on screen, anchored to each segm
     const press = (key: string, shiftKey = false) => act(async () => {
       window.dispatchEvent(new window.KeyboardEvent('keydown', { key, shiftKey }))
     })
-    assert.equal(clock(), undefined)
+    assert.equal(clock(), '2026-11-09T14:19:41')
     await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent?.includes('Nov 9'))!.click())
     assert.equal(clock(), '2026-11-09T14:19:41')
     await press('ArrowRight')

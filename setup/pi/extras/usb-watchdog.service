@@ -1,0 +1,17 @@
+[Unit]
+Description=SentryUSB drop watchdog: re-presents the cam drive if the car silently stops using it (log /mutable/usb-watchdog.log and journal)
+After=mutable.mount backingfiles.mount sentryusb.service sentryusb-archive.service
+Requires=mutable.mount
+Wants=sentryusb.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/usb-watchdog
+Restart=on-failure
+RestartSec=30
+Nice=5
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

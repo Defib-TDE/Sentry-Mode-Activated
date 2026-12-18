@@ -8,8 +8,8 @@ import DisplayArea from "../../../../pages/settings/areas/DisplayArea.tsx"
 import { rows } from "../../../../pages/settings/areas/display.rows.ts"
 import { resolvedUnits, unitUpdates } from "./units.ts"
 
-test("unset units follow the temperature, as lib/units.ts reads them", () => {
-  assert.deepEqual(resolvedUnits({}), { TEMPERATURE_UNIT: "C", DRIVE_MAP_UNIT: "km", PRESSURE_UNIT: "bar", SYSTEM_TEMPERATURE_UNIT: "C" })
+test("unset units keep Celsius and use miles for distance", () => {
+  assert.deepEqual(resolvedUnits({}), { TEMPERATURE_UNIT: "C", DRIVE_MAP_UNIT: "mi", PRESSURE_UNIT: "bar", SYSTEM_TEMPERATURE_UNIT: "C" })
   assert.deepEqual(resolvedUnits({ TEMPERATURE_UNIT: "F", PRESSURE_UNIT: "bar" }),
     { TEMPERATURE_UNIT: "F", DRIVE_MAP_UNIT: "mi", PRESSURE_UNIT: "bar", SYSTEM_TEMPERATURE_UNIT: "F" })
 })
@@ -65,7 +65,7 @@ test("the area stages a unit for the bar to save and lists every row for search"
     const save = writes.find((write) => write.url === "/api/setup/config")
     assert.ok(save)
     assert.equal(save.body.TEMPERATURE_UNIT, "F")
-    assert.equal(save.body.DRIVE_MAP_UNIT, "km", "distance stays where it was")
+    assert.equal(save.body.DRIVE_MAP_UNIT, "mi", "unset distance stays miles")
     assert.equal(save.body.PRESSURE_UNIT, "bar")
     assert.equal(save.body.TIME_ZONE, "America/Edmonton")
   } finally {
@@ -115,11 +115,11 @@ test("the holiday theme switch shows only in the holiday window, on by default, 
     const december = await draw(new Date(2026, 11, 1))
     const toggle = holidaySwitch(december.container)
     assert.ok(toggle)
-    assert.equal(toggle.checked, true, "on by default")
+    assert.equal(toggle.checked, false, "off unless turned on")
     await act(async () => toggle.click())
     await settle()
-    assert.deepEqual(prefWrites, [{ key: "holiday_theme", value: "disabled" }])
-    assert.equal(holidaySwitch(december.container)!.checked, false)
+    assert.deepEqual(prefWrites, [{ key: "holiday_theme", value: "enabled" }])
+    assert.equal(holidaySwitch(december.container)!.checked, true)
     assert.equal(changed, 1, "the theme hears about the change")
     await act(async () => december.root.unmount())
   } finally {

@@ -5,6 +5,8 @@
   Auto-archives. Modern web UI. Multi-camera viewer. Privacy-first.
 </p>
 
+> This repository is a personal fork of [Sentry-Six/Sentry-USB-Rusty](https://github.com/Sentry-Six/Sentry-USB-Rusty), maintained as [Defib-TDE/Sentry-Mode-Activated](https://github.com/Defib-TDE/Sentry-Mode-Activated). It keeps the upstream project, license, and attribution. Fork-only notes, including how updates stay on this repository instead of upstream releases, are in [`docs/FORK_NOTES.md`](docs/FORK_NOTES.md).
+
 <p align="center">
   <a href="https://github.com/Sentry-Six/Sentry-USB-Rusty/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Sentry-Six/Sentry-USB-Rusty"></a>
   <a href="https://discord.gg/9QZEzVwdnt"><img alt="Discord" src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white"></a>

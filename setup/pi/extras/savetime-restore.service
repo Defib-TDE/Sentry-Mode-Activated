@@ -1,0 +1,17 @@
+[Unit]
+Description=Restore clock from last saved time (battery-free RTC substitute)
+DefaultDependencies=no
+RequiresMountsFor=/mutable
+After=mutable.mount
+Before=systemd-timesyncd.service time-set.target time-sync.target sysinit.target sentryusb.service sentryusb-archive.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/savetime-restore
+ExecStop=/usr/local/bin/savetime
+
+[Install]
+WantedBy=sysinit.target

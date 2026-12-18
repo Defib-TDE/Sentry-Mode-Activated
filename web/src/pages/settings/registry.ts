@@ -41,11 +41,11 @@ function area(
 export const AREAS: AreaDef[] = [
   area("footage", ArchiveIcon, "accent", footageRows, () => import("./areas/FootageArea")),
   area("car", DirectionsCarIcon, "blue", carRows, () => import("./areas/CarArea")),
-  area("network", WifiIcon, "violet", networkRows, () => import("./areas/NetworkArea")),
-  area("notifications", NotificationsIcon, "amber", notificationsRows, () => import("./areas/NotificationsArea")),
-  area("integrations", ElectricalServicesIcon, "rose", integrationsRows, () => import("./areas/IntegrationsArea")),
   area("display", StraightenIcon, "violet", displayRows, () => import("./areas/DisplayArea")),
   area("updates", DownloadIcon, "accent", updatesRows, () => import("./areas/UpdatesArea")),
+  area("notifications", NotificationsIcon, "amber", notificationsRows, () => import("./areas/NotificationsArea")),
+  area("network", WifiIcon, "violet", networkRows, () => import("./areas/NetworkArea")),
+  area("integrations", ElectricalServicesIcon, "rose", integrationsRows, () => import("./areas/IntegrationsArea")),
   area("security", LockIcon, "slate", securityRows, () => import("./areas/SecurityArea")),
   area("system", MemoryIcon, "slate", systemRows, () => import("./areas/SystemArea")),
 ]

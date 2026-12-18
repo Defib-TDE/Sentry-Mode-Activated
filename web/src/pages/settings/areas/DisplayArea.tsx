@@ -8,6 +8,7 @@ import { SelectMenu } from "@/components/ui/SelectMenu"
 import { HOLIDAY_THEME_PREF, holidayClock, holidayPrefOn, inHolidayWindow } from "@/lib/holiday"
 import { useConfigDraft, usePref, useSetting } from "@/lib/settings/configDraft"
 import { useUnits } from "@/lib/units"
+import { AccentRow, CustomizeRows } from "@/components/settings/areas/display/Customize"
 
 const PSI_TO_BAR = 0.0689476
 
@@ -25,6 +26,12 @@ export default function DisplayArea() {
         <SystemRow />
         {UNIT_ROWS.map((row) => <UnitRow key={row.unit} {...row} />)}
         <TireRangesRow />
+      </SettingsGroup>
+      <SettingsGroup title="Accent">
+        <AccentRow />
+      </SettingsGroup>
+      <SettingsGroup title="Customize">
+        <CustomizeRows />
       </SettingsGroup>
       <SettingsGroup title="Region">
         <TimeZoneRow />

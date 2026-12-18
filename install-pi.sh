@@ -8,7 +8,7 @@
 #
 # Usage:
 #   sudo -i
-#   curl -fsSL https://raw.githubusercontent.com/Sentry-Six/Sentry-USB-Rusty/main/install-pi.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/Defib-TDE/Sentry-Mode-Activated/main/install-pi.sh | bash
 #
 # Or with a local binary:
 #   bash install-pi.sh /path/to/sentryusb-binary
@@ -21,7 +21,7 @@
 
 set -Eeuo pipefail
 
-REPO="${REPO:-Sentry-Six/Sentry-USB-Rusty}"
+REPO="${REPO:-Defib-TDE/Sentry-Mode-Activated}"
 INSTALL_DIR="${SENTRYUSB_INSTALL_DIR:-/opt/sentryusb}"
 BINARY_NAME="sentryusb"
 REMOUNT_HELPER="${SENTRYUSB_REMOUNT_HELPER:-/root/bin/remountfs_rw}"
@@ -310,8 +310,9 @@ Conflicts=nginx.service
 
 [Service]
 Type=simple
-ExecStartPre=-/bin/systemctl stop nginx
-ExecStartPre=-/bin/systemctl disable nginx
+# Stop nginx only when that unit exists. A missing unit must not
+# print "not loaded" / "does not exist" into the journal on every boot.
+ExecStartPre=/bin/sh -c 'if systemctl cat nginx.service >/dev/null 2>&1; then systemctl disable --now nginx.service; fi'
 # Re-pick the best per-CPU binary on every start so a hardware swap
 # (re-flashing the SD card into a different Pi) is handled automatically.
 ExecStartPre=/usr/local/bin/sentryusb-pick-binary

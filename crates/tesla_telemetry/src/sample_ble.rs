@@ -117,10 +117,9 @@ pub async fn sample_drive_ble(session: &PersistentSession) -> Result<DriveResult
             Some(ShiftState::Drive) => 4,
         };
         if LAST.swap(code, Ordering::Relaxed) != code {
-            info!(
-                "shift change: shift_state={:?}, speed={:?}",
-                drive.shift_state, drive.optional_speed
-            );
+            // The protobuf Debug form carries route and place data. Log the
+            // gear code only.
+            info!("shift change: gear={code}");
         }
     }
     let odometer_mi = drive
@@ -154,18 +153,9 @@ pub async fn sample_drive_ble(session: &PersistentSession) -> Result<DriveResult
     };
     let meta = build_meta(drive.timestamp.as_ref(), started);
 
-    // Log address freshness so a bundle shows whether Tesla is
-    // returning it on this poll vs leaving it out.
-    match &location_name {
-        Some(n) => info!(
-            "state-poll: drive=ok({}ms) location=\"{}\" via in-process BLE",
-            elapsed, n
-        ),
-        None => info!(
-            "state-poll: drive=ok({}ms) location=<absent> via in-process BLE",
-            elapsed
-        ),
-    }
+    // The place and the coordinates are passed in so the test can prove
+    // this poll path does not write them. The summary is a boolean only.
+    log_sampled_drive(elapsed, location_name.as_deref(), lat, lon);
 
     use car_server::drive_state as ds;
     let detail = DriveDetail {
@@ -203,6 +193,30 @@ pub async fn sample_drive_ble(session: &PersistentSession) -> Result<DriveResult
         meta,
         detail,
     })
+}
+
+/// The drive-poll summary. `place_known` is a boolean. The line has no
+/// `location=` field, so a place cannot be interpolated into it.
+pub fn drive_poll_summary(elapsed_ms: u128, place_known: bool) -> String {
+    format!(
+        "state-poll: drive=ok({elapsed_ms}ms) place={}",
+        if place_known { "known" } else { "unknown" }
+    )
+}
+
+/// Log one successful drive poll. `place`, `lat`, and `lon` are the values
+/// the poll just read. They are not formatted. `sample_drive_ble` calls this.
+pub fn log_sampled_drive(elapsed_ms: u128, place: Option<&str>, lat: Option<f64>, lon: Option<f64>) {
+    let _ = (place, lat, lon);
+    info!("{}", drive_poll_summary(elapsed_ms, place.is_some()));
+}
+
+/// GPS-poll log line. The coordinates are not formatted.
+pub fn log_gps_poll(has_fix: bool) {
+    info!(
+        "state-poll: gps={}",
+        if has_fix { "known" } else { "unknown" }
+    );
 }
 
 /// Emit a one-line summary of live drive + navigation detail. Logged only
@@ -645,6 +659,21 @@ pub async fn sample_body_controller_ble(
         2 => Some(false),
         _ => None,
     };
+    let closures = resp.closure_statuses.as_ref();
+    let open = |state: i32| crate::vehicle_body::closure_open(state);
+    let (door_open, frunk_open, trunk_open) = match closures {
+        Some(c) => (
+            crate::vehicle_body::any_open(&[
+                open(c.front_driver_door),
+                open(c.front_passenger_door),
+                open(c.rear_driver_door),
+                open(c.rear_passenger_door),
+            ]),
+            open(c.front_trunk),
+            open(c.rear_trunk),
+        ),
+        None => (None, None, None),
+    };
 
     Ok(BodyControllerSample {
         sample: Sample {
@@ -654,6 +683,10 @@ pub async fn sample_body_controller_ble(
         },
         user_presence,
         awake,
+        locked: crate::vehicle_body::lock_is_locked(resp.vehicle_lock_state),
+        door_open,
+        frunk_open,
+        trunk_open,
     })
 }
 
@@ -723,5 +756,26 @@ mod tests {
         assert_eq!(seen_secs(Some(&at(1_699_993_000))), Some(1_699_993_000));
         assert_eq!(seen_secs(Some(&at(0))), None);
         assert_eq!(seen_secs(None), None);
+    }
+
+    #[test]
+    fn the_drive_poll_log_does_not_include_a_place_or_a_coordinate() {
+        // The function sample_drive_ble calls after it has read the place
+        // and the coordinates. A street must not appear, and the old
+        // location= field must not be in the line.
+        let place = "LOCATIONVALUE";
+        let text = sentryusb_shell::capture_journal_for_test(|| {
+            super::log_sampled_drive(15, Some(place), Some(1.5), Some(-2.5));
+            super::log_gps_poll(true);
+        });
+        assert!(!text.contains(place), "{text}");
+        assert!(!text.contains("1.5"), "{text}");
+        assert!(!text.contains("-2.5"), "{text}");
+        assert!(!text.contains("location="), "{text}");
+        assert!(text.contains("place=known"), "{text}");
+        assert!(text.contains("gps=known"), "{text}");
+        let unknown = super::drive_poll_summary(4, false);
+        assert_eq!(unknown, "state-poll: drive=ok(4ms) place=unknown");
+        assert!(!unknown.contains("location="));
     }
 }

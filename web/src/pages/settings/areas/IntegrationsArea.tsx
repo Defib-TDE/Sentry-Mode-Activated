@@ -1,4 +1,5 @@
 import { HomeAssistantConnections } from "@/components/settings/areas/integrations/HomeAssistantConnections"
+import { FleetBridgeCard } from "@/components/settings/areas/integrations/FleetBridgeCard"
 import { Callout, RowSwitch, SettingRow, SettingsGroup } from "@/components/settings/rows/SettingsRows"
 import { usePref, useSetting } from "@/lib/settings/configDraft"
 import { homeAssistantEnabled } from "@/lib/setup/homeAssistant"
@@ -53,6 +54,8 @@ export default function IntegrationsArea() {
           </SettingRow>
         )}
       </SettingsGroup>
+
+      <FleetBridgeCard />
 
       <SettingsGroup title="Community">
         <SettingRow id="community-wraps" settingKey="community_wraps_enabled" label="Wraps & License Plates">

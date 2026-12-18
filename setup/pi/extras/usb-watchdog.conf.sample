@@ -1,0 +1,10 @@
+# Overrides for /usr/local/bin/usb-watchdog (restart: systemctl restart usb-watchdog)
+# Revised 2026-12-09: SentryUSB's DIRTY_RATIO=5 now caps unwritten data, so we no longer set vm.dirty_bytes.
+DIRTY_BYTES=0
+# STALL_SECS=300
+# COOLDOWN=900
+# BACKOFF=3600
+# MAX_FAILS=3
+# MAX_PER_DAY=3
+# BOOT_GRACE=600
+# DRY_RUN=1

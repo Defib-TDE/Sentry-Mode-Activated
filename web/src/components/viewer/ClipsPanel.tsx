@@ -113,8 +113,26 @@ export default function ClipsPanel({
                   )}
                 >
                   <div className="text-xs font-medium">{formatClipListLabel(clip.date)}</div>
-                  <div className="mt-0.5 flex items-center gap-1.5">
-                    <span className="text-[10px] text-slate-500">{clip.files.length} files</span>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] text-slate-500">
+                      {clip.minutes != null && clip.minutes > 0
+                        ? `${clip.minutes} min`
+                        : clip.files.length > 0
+                          ? `${clip.files.length} files`
+                          : clip.minutes === 0
+                            ? "0 min"
+                            : ""}
+                    </span>
+                    {(clip.sentry ?? 0) > 0 && (
+                      <span className="rounded bg-red-500/15 px-1 py-0.5 text-[9px] font-medium text-red-400">
+                        Sentry {clip.sentry}
+                      </span>
+                    )}
+                    {(clip.saved ?? 0) > 0 && (
+                      <span className="rounded bg-amber-500/15 px-1 py-0.5 text-[9px] font-medium text-amber-400">
+                        Saved {clip.saved}
+                      </span>
+                    )}
                     {reason && (
                       <span className={cn(
                         "rounded px-1 py-0.5 text-[9px] font-medium",

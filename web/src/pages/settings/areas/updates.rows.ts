@@ -15,7 +15,7 @@ export const rows: SearchRow[] = [
   },
   {
     id: "REPO", label: "Update source", group: "Advanced",
-    hint: "Forks must keep the original repo name (Sentry-USB-Rusty) and use semver-compatible release tags (e.g. v1.2.3).",
+    hint: "Blank uses Defib-TDE/Sentry-Mode-Activated. owner/name selects another repo.",
     keywords: "repo github fork",
   },
 ]

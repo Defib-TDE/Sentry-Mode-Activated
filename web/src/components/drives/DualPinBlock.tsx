@@ -52,7 +52,7 @@ interface RowProps {
 function Row({ label, batteryPct, timestamp, labelClass }: RowProps) {
   return (
     <div className="min-w-0">
-      <div className={cn("truncate text-slate-100", labelClass)} title={label}>
+      <div className={cn("whitespace-normal text-slate-100 sm:truncate", labelClass)} title={label}>
         {label}
       </div>
       <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">

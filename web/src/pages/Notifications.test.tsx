@@ -19,7 +19,7 @@ async function mount(run: (container: HTMLElement, win: Window) => Promise<void>
     win.close()
   }
 }
-const settings = Object.fromEntries(['archive_start','archive_complete','archive_error','temperature','keep_awake_failure','update','drives','rtc_battery','music_sync','keep_accessory','storage_repair'].map(key => [key, false]))
+const settings = Object.fromEntries(['archive_start','archive_complete','archive_error','temperature','keep_awake_failure','update','drives','rtc_battery','music_sync','keep_accessory','storage_repair','vehicle_alerts'].map(key => [key, false]))
 
 test('a failed preference read never presents invented switches; retry preserves unrelated choices', async () => {
   const originalFetch = globalThis.fetch

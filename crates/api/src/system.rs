@@ -13,12 +13,14 @@ use crate::router::AppState;
 
 /// POST /api/system/reboot
 pub async fn reboot() -> (StatusCode, Json<serde_json::Value>) {
+    crate::power_health::record_reboot_request("settings-reboot");
     tokio::spawn(async { let _ = sentryusb_shell::run("reboot", &[]).await; });
     crate::json_ok()
 }
 
 /// Starts shutdown asynchronously, trying commands supported by different images.
 pub async fn shutdown() -> (StatusCode, Json<serde_json::Value>) {
+    sentryusb_shell::record_power_request("shutdown", "settings-shutdown");
     tokio::spawn(async {
         if sentryusb_shell::run("poweroff", &[]).await.is_ok() {
             return;

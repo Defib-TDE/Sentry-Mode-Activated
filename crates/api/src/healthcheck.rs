@@ -870,10 +870,34 @@ fn sanitize_diagnostics(raw: &str) -> String {
     let cleaned = ansi_re.replace_all(raw, "");
 
     // Preserve text formatting controls only.
-    cleaned
+    let cleaned: String = cleaned
         .chars()
         .filter(|&c| c == '\t' || c == '\n' || c == '\r' || c >= '\x20')
-        .collect()
+        .collect();
+    redact_private_keys(&cleaned)
+}
+
+/// PEM private keys never belong in a diagnostics download, even if a log
+/// line or a journal excerpt captured one.
+fn redact_private_keys(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_pem = false;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if !in_pem && trimmed.contains("PRIVATE KEY") && trimmed.contains("-----BEGIN ") {
+            in_pem = true;
+            out.push_str("[redacted private key]\n");
+            continue;
+        }
+        if in_pem {
+            if trimmed.contains("-----END ") {
+                in_pem = false;
+            }
+            continue;
+        }
+        out.push_str(line);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -892,6 +916,16 @@ mod tests {
         assert!(disposition.ends_with("-UTC.txt\""));
         let body = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
         assert_eq!(&body[..], b"fresh USB capture\nconfigured");
+    }
+
+    #[test]
+    fn diagnostics_drop_private_keys() {
+        let raw = "adapter up\n-----BEGIN EC PRIVATE KEY-----\nMIGHAgEAMB\n-----END EC PRIVATE KEY-----\nstill here\n";
+        let cleaned = super::sanitize_diagnostics(raw);
+        assert!(!cleaned.contains("MIGHAgEAMB"));
+        assert!(cleaned.contains("[redacted private key]"));
+        assert!(cleaned.contains("still here"));
+        assert!(cleaned.contains("adapter up"));
     }
 
     #[test]

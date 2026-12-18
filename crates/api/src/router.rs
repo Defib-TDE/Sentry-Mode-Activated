@@ -42,7 +42,9 @@ pub fn build_router(state: AppState) -> Router {
     let api = Router::new()
         // Status & config
         .route("/api/health", get(crate::status::liveness))
-        .route("/api/status", get(crate::status::get_status))
+        .route("/api/status", get(crate::status::get_status_http))
+        .route("/api/energy", get(crate::energy::get_energy))
+        .route("/api/system/power-health", get(crate::power_health::power_health))
         .route(
             "/api/dashboard-snapshot",
             get(crate::status::dashboard_snapshot),
@@ -100,6 +102,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/system/health-check", get(crate::healthcheck::health_check))
         // System
         .route("/api/system/reboot", post(crate::system::reboot))
+        .route(
+            "/api/system/fleet-bridge",
+            get(crate::fleet_bridge::get_settings).put(crate::fleet_bridge::save_settings),
+        )
         .route("/api/system/shutdown", post(crate::system::shutdown))
         .route("/api/system/toggle-drives", post(crate::system::toggle_drives))
         .route("/api/system/keep-accessory", post(crate::keep_accessory::set_keep_accessory))
@@ -129,6 +135,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/system/ble-adapters", get(crate::ble::ble_adapters))
         .route("/api/system/ble-adapter", post(crate::ble::ble_adapter_set))
         .route("/api/system/ble-force-poll", post(crate::ble::ble_force_poll))
+        .route("/api/system/ble-key-role", get(crate::ble::ble_key_role))
         .route("/api/system/speedtest", get(crate::system::speedtest))
         // The handler streams and caps the body itself.
         .route(
@@ -163,6 +170,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/system/wifi-firmware", get(crate::wifi_firmware::get_status))
         .route("/api/system/wifi-firmware/install", post(crate::wifi_firmware::install))
         .route("/api/system/wifi-firmware/rollback", post(crate::wifi_firmware::rollback))
+        .route("/api/wifi/networks", get(crate::wifi_manage::networks))
+        .route("/api/wifi/switch", post(crate::wifi_manage::switch_network))
+        .route("/api/car/command", post(crate::car_controls::car_command))
         // Storage repair
         .route("/api/storage/health", get(crate::storage_repair::storage_health))
         .route("/api/storage/repair", get(crate::storage_repair::repair_status).post(crate::storage_repair::storage_repair))

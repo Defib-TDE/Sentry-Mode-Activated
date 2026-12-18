@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { OpenInNewIcon, VideocamIcon } from "@/components/icons"
 import ClipPlayer from "@/components/viewer/ClipPlayer"
 import ClipsPanel from "@/components/viewer/ClipsPanel"
@@ -35,6 +35,7 @@ export default function Viewer() {
   const [selectedClip, setSelectedClip] = useState<ClipEntry | null>(null)
   const [panelOpen, setPanelOpen] = useState(true)
   const [metric, setMetric] = useState(false)
+  const autoOpened = useRef<string | null>(null)
 
   // Archiving shares the Pi's Wi-Fi with the video; warn while it runs.
   // Hiding the notice lasts until that archive finishes.
@@ -58,10 +59,12 @@ export default function Viewer() {
       .catch(() => {})
   }, [])
 
-  // Fetch clips for the open category only.
+  // Fetch clips for the open category only. Recent days are summaries;
+  // opening a day loads that day's file names.
   useEffect(() => {
     const controller = new AbortController()
-    fetch(`/api/clips?category=${category}&limit=${CLIPS_PAGE_SIZE}`, { signal: controller.signal })
+    const summary = category === "RecentClips" ? "&summary=1" : ""
+    fetch(`/api/clips?category=${category}&limit=${CLIPS_PAGE_SIZE}${summary}`, { signal: controller.signal })
       .then((r) => r.json())
       .then((data: ClipGroup[]) => {
         if (controller.signal.aborted) return
@@ -77,7 +80,8 @@ export default function Viewer() {
     const lastClip = group?.clips[group.clips.length - 1]
     if (!group?.hasMore || !lastClip) return
     setLoadingMore(true)
-    fetch(`/api/clips?category=${category}&limit=${CLIPS_PAGE_SIZE}&before=${lastClip.date}`)
+    const summary = category === "RecentClips" ? "&summary=1" : ""
+    fetch(`/api/clips?category=${category}&limit=${CLIPS_PAGE_SIZE}&before=${encodeURIComponent(lastClip.date)}${summary}`)
       .then((r) => r.json())
       .then((data: ClipGroup[]) => {
         const more = data.find((g) => g.name === category)
@@ -97,8 +101,32 @@ export default function Viewer() {
     setSelectedClip(null)
   }
 
-  function selectClip(clip: ClipEntry) {
-    setSelectedClip(clip)
+  useEffect(() => {
+    if (loading || selectedClip || autoOpened.current) return
+    const first = groups.find((g) => g.name === category)?.clips[0]
+    if (!first) return
+    autoOpened.current = category
+    void selectClip(first)
+  })
+
+  async function selectClip(clip: ClipEntry) {
+    let chosen = clip
+    if (category === "RecentClips" && clip.files.length === 0) {
+      try {
+        const res = await fetch(`/api/clips?category=RecentClips&day=${encodeURIComponent(clip.date)}`)
+        const data = (await res.json()) as ClipGroup[]
+        const full = data.find((g) => g.name === "RecentClips")?.clips[0]
+        if (full?.files?.length) {
+          chosen = { ...clip, files: full.files }
+          setGroups((prev) => prev.map((g) => (
+            g.name === category
+              ? { ...g, clips: g.clips.map((c) => c.date === clip.date ? { ...c, files: full.files } : c) }
+              : g
+          )))
+        }
+      } catch { /* the empty player explains that the files did not load */ }
+    }
+    setSelectedClip(chosen)
     // On a phone the open panel covers the cameras; get it out of the way.
     if (window.innerWidth < 768) setPanelOpen(false)
   }
@@ -122,12 +150,43 @@ export default function Viewer() {
     } catch { /* ignore */ }
   }
 
-  // Recent clips are grouped by day and have no folder of their own to zip.
-  const download = selectedClip && category !== "RecentClips"
+  function postZip(paths: string[]) {
+    if (paths.length === 0) return
+    const form = document.createElement("form")
+    form.method = "POST"
+    form.action = "/api/files/download-zip-multi"
+    form.target = "_blank"
+    const input = document.createElement("input")
+    input.type = "hidden"
+    input.name = "paths"
+    input.value = JSON.stringify(paths)
+    form.append(input)
+    document.body.append(form)
+    form.submit()
+    form.remove()
+  }
+
+  function recentFiles(stamp: string, hour: boolean): string[] {
+    if (!selectedClip || stamp.length < 13) return []
+    const prefix = hour ? stamp.slice(0, 13) : stamp
+    return selectedClip.files
+      .filter((name) => name.startsWith(`${prefix}-`) || name.startsWith(prefix))
+      .map((name) => `/mutable/TeslaCam/${category}/${selectedClip.date}/${name}`)
+  }
+
+  // Saved and Sentry events are one folder. Recent days are huge, so the
+  // download is the minute on screen or that hour.
+  const downloadFolder = selectedClip && category !== "RecentClips"
     ? () => {
         const fullPath = `/mutable/TeslaCam/${category}/${selectedClip.date}`
         window.open(`/api/files/download-zip?path=${encodeURIComponent(fullPath)}`, "_blank")
       }
+    : undefined
+  const downloadMinute = selectedClip && category === "RecentClips"
+    ? (stamp: string) => postZip(recentFiles(stamp, false))
+    : undefined
+  const downloadHour = selectedClip && category === "RecentClips"
+    ? (stamp: string) => postZip(recentFiles(stamp, true))
     : undefined
 
   // Pressing play folds the clip browser away so nothing covers the cameras;
@@ -164,7 +223,9 @@ export default function Viewer() {
           clip={selectedClip}
           clipSets={clipSets}
           metric={metric}
-          onDownload={download}
+          onDownload={downloadFolder}
+          onDownloadMinute={downloadMinute}
+          onDownloadHour={downloadHour}
           panel={panel}
           onPlay={foldPanel}
           archiving={archivingNotice}
@@ -172,7 +233,7 @@ export default function Viewer() {
         />
       ) : (
         <div className="relative flex h-full items-center justify-center overflow-hidden rounded-lg bg-black/40">
-          <div className="max-w-xs px-4 text-center">
+          <div className={"max-w-xs px-4 text-center" + (panelOpen ? " max-md:hidden" : "")}>
             <VideocamIcon className="mx-auto mb-3 h-14 w-14 text-slate-600" />
             <p className="text-sm font-medium text-slate-300">
               {selectedClip ? "No video files found" : "Pick a clip to watch"}

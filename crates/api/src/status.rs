@@ -340,6 +340,44 @@ struct PiStatus {
     device_suffix: String,
 }
 
+/// Set on `GET /api/status` when the caller is remote and has not signed in.
+#[derive(Clone, Copy)]
+pub struct RedactNetworkIdents;
+
+/// `GET /api/status` for the HTTP route. Loopback and a signed-in session
+/// see the full reply. The marker is set by the auth middleware.
+pub async fn get_status_http(
+    State(state): State<AppState>,
+    req: axum::extract::Request,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let (code, Json(mut body)) = get_status(State(state)).await;
+    if req.extensions().get::<RedactNetworkIdents>().is_some() {
+        redact_network_idents(&mut body);
+    }
+    (code, Json(body))
+}
+
+/// Removes addresses, the network name, and the hostname piece from a status
+/// body. Other fields stay, so a reachability check still gets a 200.
+pub fn redact_network_idents(body: &mut serde_json::Value) {
+    for key in ["wifi_ip", "ether_ip", "wifi_ssid", "device_suffix"] {
+        if body.get(key).is_some() {
+            body[key] = serde_json::json!("");
+        }
+    }
+    if let Some(adapters) = body.get_mut("wifi_adapters").and_then(|v| v.as_array_mut()) {
+        for adapter in adapters {
+            let Some(obj) = adapter.as_object_mut() else { continue };
+            if obj.contains_key("ssid") {
+                obj.insert("ssid".into(), serde_json::json!(""));
+            }
+            if obj.contains_key("ip") {
+                obj.insert("ip".into(), serde_json::json!(""));
+            }
+        }
+    }
+}
+
 pub async fn get_status(
     State(state): State<AppState>,
 ) -> (StatusCode, Json<serde_json::Value>) {
@@ -1116,4 +1154,34 @@ pub async fn dashboard_snapshot(
             "drive_status": drive_status.1.0,
         })),
     )
+}
+
+#[cfg(test)]
+mod redact_tests {
+    use super::redact_network_idents;
+    use serde_json::json;
+
+    #[test]
+    fn an_untrusted_status_drops_addresses_the_network_name_and_the_hostname() {
+        let mut body = json!({
+            "cpu_temp": "45000",
+            "uptime": "12",
+            "wifi_ssid": "HomeNetwork",
+            "wifi_ip": "192.0.2.20",
+            "ether_ip": "192.0.2.21",
+            "device_suffix": "pi5",
+            "wifi_adapters": [{ "device": "wlan0", "ssid": "HomeNetwork", "ip": "192.0.2.20", "connected": true }],
+        });
+        redact_network_idents(&mut body);
+        assert_eq!(body["cpu_temp"], "45000");
+        assert_eq!(body["uptime"], "12");
+        assert_eq!(body["wifi_ssid"], "");
+        assert_eq!(body["wifi_ip"], "");
+        assert_eq!(body["ether_ip"], "");
+        assert_eq!(body["device_suffix"], "");
+        assert_eq!(body["wifi_adapters"][0]["ssid"], "");
+        assert_eq!(body["wifi_adapters"][0]["ip"], "");
+        assert_eq!(body["wifi_adapters"][0]["connected"], true);
+        assert_eq!(body["wifi_adapters"][0]["device"], "wlan0");
+    }
 }

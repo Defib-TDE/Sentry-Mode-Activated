@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import {
   AirIcon,
@@ -32,6 +32,7 @@ import { wsClient } from "@/lib/ws"
 import { formatUptime, formatBytes, formatTemp } from "@/lib/utils"
 import { useUnits } from "@/lib/units"
 import { CloudStatusBar } from "@/components/CloudStatusBar"
+import { CarControls } from "@/components/dashboard/CarControls"
 import {
   CarStatusCard,
   type CarStatusSample,
@@ -41,7 +42,9 @@ import { BannerStack, type BannerItem } from "@/components/ui/Banner"
 import { Pill, LiveDot } from "@/components/ui/Pill"
 import type { Halo } from "@/components/ui/StatusTile"
 import type { TireHistoryResponse } from "@/components/dashboard/TirePressureCard"
-import type { BleHealth } from "@/lib/bleHealth"
+import { freshVehicleShiftState, presentBleHealth, type BleHealth } from "@/lib/bleHealth"
+
+const HealthPanel = lazy(() => import("./Health"))
 
 function getTempHalo(milliC: number): Halo {
   if (milliC <= 0) return "blue"
@@ -157,6 +160,7 @@ export default function Dashboard() {
   // The card stays unmounted until points.length > 0, so vendor-charts
   // never loads for users without Tesla BLE telemetry.
   const [tireHistory, setTireHistory] = useState<TireHistoryResponse | null>(null)
+  const [tiresWanted, setTiresWanted] = useState(false)
   // Latest BLE-derived car-state snapshot for the CarStatusCard.
   // Polled at 30s — the BLE sampler itself runs once a minute while
   // parked + awake, so anything faster on the UI side is wasted.
@@ -167,6 +171,18 @@ export default function Dashboard() {
   const [currentCharge, setCurrentCharge] = useState<CurrentCharge | null>(null)
   const latestDriveEnd = driveStats?.latest_drive_end ?? null
   const [activeChimeName, setActiveChimeName] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!tiresWanted) return
+    let cancel = false
+    fetch("/api/telemetry/tire-history?days=30")
+      .then((r) => (r.ok ? r.json() : { points: [], days: 30 }))
+      .then((d: TireHistoryResponse) => {
+        if (!cancel) setTireHistory({ points: d.points ?? [], days: d.days ?? 30, summary: false, count: d.count })
+      })
+      .catch(() => {})
+    return () => { cancel = true }
+  }, [tiresWanted])
 
   const updateInfo = useUpdateAvailable()
   const wifiFirmware = useWifiFirmware()
@@ -260,14 +276,12 @@ export default function Dashboard() {
       })
       .catch(() => {})
 
-    // Tire history: probe once at mount. The card only mounts (and
-    // pulls in recharts) when the response has samples. Empty
-    // response = the user hasn't paired BLE telemetry; we just hide
-    // the card to keep the dashboard clean.
-    pollFetch("/api/telemetry/tire-history?days=30")
-      .then((r) => (r.ok ? r.json() : { points: [], days: 30 }))
-      .then((d: TireHistoryResponse) => { if (mounted) setTireHistory(d) })
-      .catch(() => { if (mounted) setTireHistory({ points: [], days: 30 }) })
+    // A count and the newest sample decide whether the tire card exists.
+    // The 30-day series loads only when the card is opened.
+    pollFetch("/api/telemetry/tire-history?days=30&summary=1")
+      .then((r) => (r.ok ? r.json() : { points: [], days: 30, summary: true }))
+      .then((d: TireHistoryResponse) => { if (mounted) setTireHistory({ points: d.points ?? [], days: d.days ?? 30, summary: true, count: d.count }) })
+      .catch(() => { if (mounted) setTireHistory({ points: [], days: 30, summary: true }) })
 
     // Latest BLE sample drives the CarStatusCard's battery + temps +
     // tire-health summary. Hide-on-error since this is purely an
@@ -353,14 +367,11 @@ export default function Dashboard() {
       if (!document.hidden) fetchActiveChime()
     }, 300_000)
 
-    // Status drives the live-tile values (CPU, mem, temp). 2s is fast
-    // enough that a glance still feels real-time and halves the
-    // server hits vs the previous 1s cadence. The uptime tile uses a
-    // separate local 1s interval below so the seconds counter still
-    // advances smoothly between server polls.
+    // Status drives the live tiles. 5s is enough for a glance, and the
+    // uptime tile keeps its own local 1s tick between polls.
     const statusInterval = setInterval(() => {
       if (!document.hidden) fetchStatus()
-    }, 2000)
+    }, 5000)
     const statsInterval = setInterval(() => {
       if (!document.hidden) fetchDriveStats()
     }, 5000)
@@ -566,7 +577,20 @@ export default function Dashboard() {
         />
       )}
 
-      <CloudStatusBar />
+      <HeroCard
+        status={status}
+        sample={carStatusSample}
+        bleHealth={bleHealth}
+        currentCharge={currentCharge}
+        metric={metric}
+      />
+
+      <CarControls
+        hvacOn={carStatusSample?.hvac_on ?? null}
+        sentryMode={carStatusSample?.sentry_mode ?? null}
+        portOpen={currentCharge?.chargePortOpen ?? null}
+        setpointC={carStatusSample?.driver_temp_setting_c ?? null}
+      />
 
       <ActivityTile driveStats={driveStats} archiveCycle={archiveCycle} archiveProgress={archiveProgress}
         processProgress={processProgress} processing={processing} metric={metric} status={status} />
@@ -578,6 +602,8 @@ export default function Dashboard() {
         {isAwayActive && <AwayModeTile />}
       </div>
 
+      <CloudStatusBar />
+
       {(carStatusSample?.ts != null ||
         currentCharge?.soc != null ||
         (bleHealthConfigured && bleHealth != null)) && (
@@ -586,12 +612,25 @@ export default function Dashboard() {
           bleHealth={bleHealth}
           latestDriveEnd={latestDriveEnd}
           tireHistory={tireHistory ?? undefined}
+          onExpandTires={() => setTiresWanted(true)}
           useFahrenheit={useFahrenheit}
           metric={metric}
           currentCharge={currentCharge}
           lockChimeName={activeChimeName}
         />
       )}
+
+      <details id="health" className="glass-card">
+        <summary className="min-h-11 cursor-pointer px-4 py-3">
+          <span className="text-sm font-semibold text-slate-100">System health</span>
+          <span className="mt-0.5 block text-xs font-normal text-slate-500">Power, the USB link, and the last shutdown.</span>
+        </summary>
+        <div className="border-t border-white/10 px-2 pb-3 pt-3">
+          <Suspense fallback={<p className="px-2 text-sm text-slate-500">Loading health…</p>}>
+            <HealthPanel />
+          </Suspense>
+        </div>
+      </details>
     </div>
   )
 }
@@ -756,7 +795,7 @@ function StorageTile({
 
   const segments = breakdown
     ? [
-        { label: "Dashcam", size: breakdown.cam_size, color: "#3b82f6" },
+        { label: "Dashcam", size: breakdown.cam_size, color: "var(--color-blue-500)" },
         { label: "Music", size: breakdown.music_size, color: "#a855f7" },
         { label: "Lightshow", size: breakdown.lightshow_size, color: "#f59e0b" },
         { label: "Boombox", size: breakdown.boombox_size, color: "#ec4899" },
@@ -846,6 +885,80 @@ function StorageTile({
   )
 }
 
+function HeroCard({
+  status, sample, bleHealth, currentCharge, metric,
+}: {
+  status: PiStatus
+  sample: CarStatusSample | null
+  bleHealth: BleHealth | null
+  currentCharge: CurrentCharge | null
+  metric: boolean
+}) {
+  const health = presentBleHealth(bleHealth, sample?.seconds_ago ?? null)
+  const shift = freshVehicleShiftState(sample?.shift_state, sample?.shift_state_seconds_ago)
+  const charging = health.severity === "green" && !!currentCharge?.charging
+  const state = charging ? "Charging" : shift === "Drive" || shift === "Reverse" || shift === "Neutral" ? shift : shift === "Park" || health.code === "idle" ? "Park" : "—"
+  const awake = health.code === "idle" ? "Asleep" : health.severity === "green" ? "Awake" : health.label
+  const pct = currentCharge?.soc ?? sample?.battery_pct ?? null
+  const range = currentCharge?.rangeMi
+  const rangeLabel = range == null ? "Range unknown" : metric ? `${Math.round(range * 1.60934)} km` : `${Math.round(range)} mi`
+  const recording = status.cam_last_write_secs != null && status.cam_last_write_secs >= 0 && status.cam_last_write_secs < 180
+  const seen = sample?.seconds_ago
+  const seenLabel = seen == null ? "No recent contact" : seen < 90 ? "Just now" : seen < 3600 ? `${Math.round(seen / 60)} min ago` : `${Math.round(seen / 3600)} h ago`
+  const ring = pct == null ? 0 : Math.max(0, Math.min(100, pct))
+  const c = 2 * Math.PI * 28
+  return (
+    <section aria-label="Car" className="glass-card grid gap-6 p-5 sm:grid-cols-[auto_1fr] sm:items-center sm:p-6">
+      <div className="flex items-center gap-4">
+        <svg viewBox="0 0 72 72" className="hero-ring h-[4.5rem] w-[4.5rem]" aria-hidden>
+          <circle cx="36" cy="36" r="28" fill="none" stroke="currentColor" className="text-slate-500/25" strokeWidth="6" />
+          <circle cx="36" cy="36" r="28" fill="none" className="text-blue-400" stroke="currentColor" strokeWidth="6" strokeLinecap="round"
+            strokeDasharray={c} strokeDashoffset={c - (ring / 100) * c} />
+        </svg>
+        <div>
+          <div className="text-[clamp(2.6rem,6vw,3.5rem)] font-semibold leading-none tracking-tight text-slate-50 tabular-nums">
+            {pct == null ? "—" : `${Math.round(pct)}`}
+            <span className="ml-1 text-2xl font-medium text-slate-400">%</span>
+          </div>
+          <div className="mt-1 text-sm text-slate-400">{rangeLabel}</div>
+        </div>
+      </div>
+      <div>
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+          <HeroFact label="State" value={state} />
+          <HeroFact label="Car" value={awake} />
+          <HeroFact label="Sentry" value={recording ? "Recording" : "Quiet"} />
+          <HeroFact label="Last seen" value={seenLabel} />
+        </dl>
+        {bodyLine(sample) && <p className="mt-3 text-sm text-slate-300">{bodyLine(sample)}</p>}
+      </div>
+    </section>
+  )
+}
+
+function bodyLine(sample: CarStatusSample | null): string | null {
+  const body = sample?.body
+  if (!body) return null
+  const parts: string[] = []
+  if (body.locked === true) parts.push("Locked")
+  else if (body.locked === false) parts.push("Unlocked")
+  if (body.door_open === true) parts.push("Door open")
+  else if (body.door_open === false) parts.push("Doors shut")
+  if (body.window_open === true) parts.push("Window open")
+  if (body.frunk_open) parts.push("Frunk open")
+  if (body.trunk_open) parts.push("Trunk open")
+  return parts.length ? parts.join(" · ") : null
+}
+
+function HeroFact({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-[11px] font-medium uppercase tracking-wide text-slate-500">{label}</dt>
+      <dd className="mt-1 text-base font-semibold text-slate-100">{value}</dd>
+    </div>
+  )
+}
+
 function ActivityTile({ driveStats, archiveCycle, archiveProgress, processProgress, processing, metric, status }: {
   driveStats: DriveStats | null
   archiveCycle: ArchiveCycle | null
@@ -868,7 +981,7 @@ function ActivityTile({ driveStats, archiveCycle, archiveProgress, processProgre
   return (
     <section aria-label="Archive and library" className="glass-card p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 text-base font-semibold text-slate-100"><BoltIcon className="h-5 w-5 text-emerald-400" />{title}</h2>
+        <h2 className="flex items-center gap-2 text-base font-semibold text-slate-100"><BoltIcon className="h-5 w-5 text-blue-400" />{title}</h2>
         {active && <Pill kind="accent"><LiveDot />{archiveProgress ? "Transfer" : processing ? "Processing" : "Working"}</Pill>}
       </div>
       {active && (
@@ -880,9 +993,11 @@ function ActivityTile({ driveStats, archiveCycle, archiveProgress, processProgre
           </div>
         </div>
       )}
-      {driveStats ? (
+      {driveStats && driveStats.processed_count === 0 && driveStats.drives_count === 0 ? (
+        <p className="mt-4 border-t border-white/10 pt-4 text-sm text-slate-400">No clips saved yet. They show up here after the car writes footage and the archive runs.</p>
+      ) : driveStats ? (
         <dl className="mt-4 grid grid-cols-2 gap-4 border-t border-white/10 pt-4 sm:grid-cols-4">
-          <div><dt className="text-xs text-slate-400">Clips</dt><dd className="mt-1 font-semibold text-slate-100">{driveStats.processed_count.toLocaleString()}</dd></div>
+          <div><dt className="text-xs text-slate-400">Clips</dt><dd className="mt-1 text-2xl font-semibold tracking-tight text-slate-100">{driveStats.processed_count.toLocaleString()}</dd></div>
           <div><dt className="text-xs text-slate-400">Drives</dt><dd className="mt-1 font-semibold text-slate-100"><Link to="/drives" className="hover:text-emerald-300">{driveStats.drives_count.toLocaleString()}</Link></dd></div>
           <div><dt className="text-xs text-slate-400">Distance</dt><dd className="mt-1 font-semibold text-slate-100">{(metric ? driveStats.total_distance_km : driveStats.total_distance_mi).toFixed(0)} {metric ? "km" : "mi"}</dd></div>
           <div><dt className="text-xs text-slate-400">FSD</dt><dd className="mt-1 font-semibold"><Link to="/fsd" className="text-emerald-400">{driveStats.fsd_percent}%</Link></dd></div>

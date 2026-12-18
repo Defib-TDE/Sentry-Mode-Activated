@@ -342,7 +342,7 @@ fn setup_is_finished() -> bool {
 /// Axum middleware for authentication.
 pub async fn auth_middleware(
     axum::extract::State(auth): axum::extract::State<AuthState>,
-    req: Request,
+    mut req: Request,
     next: Next,
 ) -> Response {
     let path = req.uri().path().to_string();
@@ -385,6 +385,12 @@ pub async fn auth_middleware(
         "/api/auth/check",
     ];
     if EXEMPT_ALWAYS.contains(&path.as_str()) {
+        // The login page and the setup wizard need a status reply before
+        // anyone has signed in. A remote caller who has not signed in does
+        // not get the Pi's addresses, network name, or hostname.
+        if path == "/api/status" && !has_valid_session(&auth, &req) {
+            req.extensions_mut().insert(crate::status::RedactNetworkIdents);
+        }
         return next.run(req).await;
     }
 
@@ -425,11 +431,80 @@ pub fn login_gated(auth: AuthState, router: axum::Router) -> axum::Router {
 }
 
 /// True for requests from this Pi itself (see the note in `auth_middleware`).
+/// A reverse proxy on the Pi connects from loopback and names the real
+/// client in a forwarding header. That client is trusted only when it is
+/// also this Pi. A remote client, including one that sends a forged
+/// loopback address, still needs the web login.
 fn is_loopback(req: &Request) -> bool {
-    req.extensions()
+    let peer_loopback = req
+        .extensions()
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
         // Canonicalize IPv4-mapped IPv6 on dual-stack listeners.
-        .is_some_and(|addr| addr.ip().to_canonical().is_loopback())
+        .is_some_and(|addr| addr.ip().to_canonical().is_loopback());
+    if !peer_loopback {
+        return false;
+    }
+    match forwarded_clients(req) {
+        None => true,
+        Some(clients) => {
+            !clients.is_empty() && clients.iter().all(|ip| ip.is_some_and(|ip| ip.is_loopback()))
+        }
+    }
+}
+
+/// Client addresses named by a reverse proxy. `None` when the request
+/// was not forwarded. An address that does not parse stays `None` so a
+/// garbled header cannot skip the login.
+fn forwarded_clients(req: &Request) -> Option<Vec<Option<std::net::IpAddr>>> {
+    let headers = req.headers();
+    let forwarded = headers.get("x-forwarded-for");
+    let real_ip = headers.get("x-real-ip");
+    let forwarded_rfc = headers.get("forwarded");
+    if forwarded.is_none() && real_ip.is_none() && forwarded_rfc.is_none() {
+        return None;
+    }
+    let mut clients = Vec::new();
+    if let Some(value) = forwarded.and_then(|v| v.to_str().ok()) {
+        for part in value.split(',') {
+            if !part.trim().is_empty() {
+                clients.push(parse_forwarded_ip(part));
+            }
+        }
+    }
+    if let Some(value) = real_ip.and_then(|v| v.to_str().ok()) {
+        if !value.trim().is_empty() {
+            clients.push(parse_forwarded_ip(value));
+        }
+    }
+    if let Some(value) = forwarded_rfc.and_then(|v| v.to_str().ok()) {
+        for segment in value.split(',') {
+            for param in segment.split(';') {
+                let param = param.trim();
+                if let Some(rest) = param
+                    .strip_prefix("for=")
+                    .or_else(|| param.strip_prefix("For="))
+                {
+                    clients.push(parse_forwarded_ip(rest));
+                }
+            }
+        }
+    }
+    Some(clients)
+}
+
+fn parse_forwarded_ip(text: &str) -> Option<std::net::IpAddr> {
+    let text = text.trim().trim_matches('"');
+    if text.is_empty() {
+        return None;
+    }
+    let ip = if let Some(inner) = text.strip_prefix('[') {
+        inner.split(']').next().unwrap_or(inner)
+    } else if text.matches(':').count() == 1 && text.contains('.') {
+        text.split(':').next().unwrap_or(text)
+    } else {
+        text
+    };
+    ip.parse::<std::net::IpAddr>().ok().map(|ip| ip.to_canonical())
 }
 
 fn has_valid_session(auth: &AuthState, req: &Request) -> bool {
@@ -602,9 +677,12 @@ pub async fn handle_auth_check(
     req: Request,
 ) -> (StatusCode, Json<serde_json::Value>) {
     let auth_required = auth.auth_required();
-    let mut authenticated = !auth_required;
+    // Loopback is already trusted by the API gate. The page follows this
+    // check, so a browser on this Pi must be told it is signed in or it
+    // asks for a password the API is not requiring.
+    let mut authenticated = !auth_required || is_loopback(&req);
 
-    if auth_required {
+    if auth_required && !authenticated {
         let cookie_header = req
             .headers()
             .get("cookie")
@@ -726,9 +804,146 @@ mod media_gate_tests {
         assert_eq!(get_body(app(&auth_on), CLIP, None, Some("[::ffff:127.0.0.1]:5000")).await.0, StatusCode::OK);
         assert_eq!(get_body(app(&auth_on), CLIP, None, Some("192.168.4.2:5000")).await.0, StatusCode::UNAUTHORIZED);
 
+        let mut forwarded = Request::builder()
+            .uri(CLIP)
+            .header("x-forwarded-for", "203.0.113.5")
+            .body(Body::empty())
+            .unwrap();
+        forwarded.extensions_mut().insert(axum::extract::ConnectInfo::<std::net::SocketAddr>(
+            "127.0.0.1:5000".parse().unwrap(),
+        ));
+        let res = app(&auth_on).oneshot(forwarded).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+        // The Pi's own browser, through the local proxy, is still loopback.
+        let mut local_proxy = Request::builder()
+            .uri(CLIP)
+            .header("x-forwarded-for", "127.0.0.1")
+            .body(Body::empty())
+            .unwrap();
+        local_proxy.extensions_mut().insert(axum::extract::ConnectInfo::<std::net::SocketAddr>(
+            "127.0.0.1:5000".parse().unwrap(),
+        ));
+        let res = app(&auth_on).oneshot(local_proxy).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        // A LAN client that claims to be loopback is not.
+        let mut spoofed = Request::builder()
+            .uri(CLIP)
+            .header("x-forwarded-for", "127.0.0.1")
+            .body(Body::empty())
+            .unwrap();
+        spoofed.extensions_mut().insert(axum::extract::ConnectInfo::<std::net::SocketAddr>(
+            "192.168.4.2:5000".parse().unwrap(),
+        ));
+        let res = app(&auth_on).oneshot(spoofed).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
         // Partial credentials disable web login, as for the API.
         for off in [auth("", ""), auth("admin", "")] {
             assert_eq!(get_body(app(&off), CLIP, None, None).await, (StatusCode::OK, "clip".into()));
         }
+    }
+
+    #[tokio::test]
+    async fn loopback_auth_check_does_not_ask_the_ui_to_sign_in() {
+        let auth = auth("defib", "secret");
+        let check = |peer: &str, forwarded: Option<&str>| {
+            let auth = auth.clone();
+            let peer = peer.to_string();
+            let forwarded = forwarded.map(str::to_string);
+            async move {
+                let mut req = Request::builder().uri("/api/auth/check");
+                if let Some(forwarded) = forwarded {
+                    req = req.header("x-forwarded-for", forwarded);
+                }
+                let mut req = req.body(Body::empty()).unwrap();
+                req.extensions_mut().insert(axum::extract::ConnectInfo::<std::net::SocketAddr>(
+                    peer.parse().unwrap(),
+                ));
+                let (_, body) = handle_auth_check(axum::extract::State(auth), req).await;
+                body.0["authenticated"].as_bool().unwrap()
+            }
+        };
+        assert!(check("127.0.0.1:9", None).await);
+        assert!(check("[::1]:9", None).await);
+        assert!(check("127.0.0.1:9", Some("127.0.0.1")).await);
+        assert!(!check("127.0.0.1:9", Some("203.0.113.5")).await);
+        assert!(!check("192.168.4.2:9", None).await);
+        assert!(!check("192.168.4.2:9", Some("127.0.0.1")).await);
+    }
+
+    /// Loopback trust requires both ends. The TCP peer must be this Pi
+    /// (127.0.0.1 or ::1) and, when a proxy names a client, that client
+    /// must be loopback too. A LAN client that sends X-Forwarded-For,
+    /// X-Real-IP, or Forwarded claiming to be loopback is not trusted.
+    #[tokio::test]
+    async fn a_lan_client_cannot_spoof_loopback_headers() {
+        let auth_on = auth("defib", "secret");
+        for (name, value) in [
+            ("x-forwarded-for", "127.0.0.1"),
+            ("x-forwarded-for", "::1"),
+            ("x-real-ip", "127.0.0.1"),
+            ("x-real-ip", "::1"),
+            ("forwarded", "for=127.0.0.1"),
+            ("forwarded", "for=\"[::1]\""),
+        ] {
+            let mut req = Request::builder()
+                .uri(CLIP)
+                .header(name, value)
+                .body(Body::empty())
+                .unwrap();
+            req.extensions_mut().insert(axum::extract::ConnectInfo::<std::net::SocketAddr>(
+                "192.168.4.2:5000".parse().unwrap(),
+            ));
+            let res = app(&auth_on).oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{name}: {value} from the LAN was trusted");
+        }
+
+        // The proxy is on this Pi and the client it names is this Pi.
+        let mut local = Request::builder()
+            .uri(CLIP)
+            .header("x-real-ip", "::1")
+            .header("x-forwarded-for", "127.0.0.1")
+            .body(Body::empty())
+            .unwrap();
+        local.extensions_mut().insert(axum::extract::ConnectInfo::<std::net::SocketAddr>(
+            "[::1]:9".parse().unwrap(),
+        ));
+        assert_eq!(app(&auth_on).oneshot(local).await.unwrap().status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn remote_status_without_a_session_is_marked_for_redaction() {
+        use axum::middleware::from_fn_with_state;
+        use axum::routing::get;
+        let auth = auth("defib", "secret");
+        let app = || {
+            axum::Router::new()
+                .route("/api/status", get(|req: Request| async move {
+                    req.extensions().get::<crate::status::RedactNetworkIdents>().is_some().to_string()
+                }))
+                .layer(from_fn_with_state(auth.clone(), auth_middleware))
+        };
+        let send = |peer: &str, cookie: Option<String>| {
+            let app = app();
+            let peer = peer.to_string();
+            async move {
+                let mut builder = Request::builder().uri("/api/status");
+                if let Some(cookie) = cookie {
+                    builder = builder.header("cookie", cookie);
+                }
+                let mut req = builder.body(Body::empty()).unwrap();
+                req.extensions_mut().insert(axum::extract::ConnectInfo::<std::net::SocketAddr>(peer.parse().unwrap()));
+                let res = app.oneshot(req).await.unwrap();
+                let bytes = axum::body::to_bytes(res.into_body(), 64).await.unwrap();
+                String::from_utf8(bytes.to_vec()).unwrap()
+            }
+        };
+        assert_eq!(send("192.168.4.2:9", None).await, "true");
+        assert_eq!(send("127.0.0.1:9", None).await, "false");
+        assert_eq!(send("[::1]:9", None).await, "false");
+        let token = auth.create_session().unwrap();
+        assert_eq!(send("192.168.4.2:9", Some(format!("sentryusb_session={token}"))).await, "false");
     }
 }

@@ -1,0 +1,17 @@
+[Unit]
+Description=Shutdown trace (first snapshot, services still running)
+DefaultDependencies=no
+RequiresMountsFor=/mutable
+After=mutable.mount backingfiles.mount sentryusb-clean-release.service sentryusb-archive.service sentryusb.service sentryusb-telemetry.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/usr/local/bin/sentryusb-shutdown-trace early
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

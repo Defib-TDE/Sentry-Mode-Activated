@@ -269,18 +269,31 @@ async function readPrefs(): Promise<Record<string, PrefValue>> {
  * top of whatever the Pi now holds. Resolves to whether the read worked;
  * a failed re-read leaves the last good copy in place.
  */
+async function readSettings(): Promise<{ config: SetupFormData; prefs: Record<string, PrefValue> }> {
+  const [config, prefs] = await Promise.all([readConfig(), readPrefs()])
+  return { config, prefs }
+}
+
 function load(): Promise<boolean> {
   if (waitingLoad) return waitingLoad
   if (state.status === "idle" || state.status === "error") set({ status: "loading", loadError: null })
   const run = enqueue(async () => {
-    if (waitingLoad === run) waitingLoad = null
     try {
-      const [config, prefs] = await Promise.all([readConfig(), readPrefs()])
-      set({ status: "ready", loadError: null, original: config, draft: rebaseDraft(config, state.original, state.draft), prefs })
+      // A service-worker claim or the first request racing the sign-in
+      // check can fail the opening read. Try once more before the banner.
+      let read: { config: SetupFormData; prefs: Record<string, PrefValue> }
+      try {
+        read = await readSettings()
+      } catch {
+        read = await readSettings()
+      }
+      set({ status: "ready", loadError: null, original: read.config, draft: rebaseDraft(read.config, state.original, state.draft), prefs: read.prefs })
       return true
     } catch {
       if (state.status !== "ready") set({ status: "error", loadError: "Couldn't load settings." })
       return false
+    } finally {
+      if (waitingLoad === run) waitingLoad = null
     }
   })
   waitingLoad = run

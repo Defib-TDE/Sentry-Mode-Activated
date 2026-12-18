@@ -1,6 +1,6 @@
 /** The nine Settings areas, in the order the page lists them. The id is what `?area=` holds. */
 export const AREA_IDS = [
-  "footage", "car", "network", "notifications", "integrations", "display", "updates", "security", "system",
+  "footage", "car", "display", "updates", "notifications", "network", "integrations", "security", "system",
 ] as const
 
 export type AreaId = (typeof AREA_IDS)[number]

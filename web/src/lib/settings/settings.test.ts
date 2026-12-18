@@ -10,10 +10,10 @@ import { highlightParts, searchRows } from "./search.ts"
 import { areaSummaries } from "./summaries.ts"
 
 test("the nine areas keep the page's order and names, and old tab links land in one of them", () => {
-  assert.deepEqual([...AREA_IDS], ["footage", "car", "network", "notifications", "integrations", "display", "updates", "security", "system"])
+  assert.deepEqual([...AREA_IDS], ["footage", "car", "display", "updates", "notifications", "network", "integrations", "security", "system"])
   assert.deepEqual(AREA_IDS.map((id) => AREA_NAMES[id]), [
-    "Footage & Archive", "Car", "Network & Remote Access", "Notifications", "Integrations", "Display & Units",
-    "Updates", "Security & Privacy", "System & Maintenance",
+    "Footage & Archive", "Car", "Display & Units", "Updates", "Notifications",
+    "Network & Remote Access", "Integrations", "Security & Privacy", "System & Maintenance",
   ])
   assert.equal(isAreaId("car"), true)
   assert.equal(isAreaId("Car"), false)
@@ -58,6 +58,8 @@ test("the metadata table says how each setting is saved and what changing it cos
     "ARCHIVE_TRACKMODECLIPS", "ARCHIVE_DELAY", "SNAPSHOT_INTERVAL", "DRIVE_MAP_WHILE_AWAY", "TEMPERATURE_WARNING",
     "TEMPERATURE_CAUTION", "TEMPERATURE_INTERVAL", "TEMPERATURE_POSTARCHIVE", "CPU_GOVERNOR", "DIRTY_BACKGROUND_BYTES",
     "RSYNC_CHOWN",
+    "ENERGY_PAGE_ENABLED", "USB_WATCHDOG_ENABLED", "CLEAN_SHUTDOWN_ENABLED", "SAVETIME_ENABLED",
+    "ARCHIVE_LOW_PRIORITY", "TIMESYNCD_PRIVATETMP", "USB_MAX_CURRENT_ENABLE", "USB_STORAGE_QUIRK",
   ]
   for (const key of live) {
     assert.equal(SETTINGS_META[key]?.kind, "live", key)
@@ -311,6 +313,25 @@ test("the store loads the config and preferences once it has a listener", async 
   resetConfigDraftForTests()
   assert.equal(await configDraft.load(), false)
   assert.deepEqual([configDraft.getState().status, configDraft.getState().loadError], ["error", "Couldn't load settings."])
+})
+
+test("a failed opening read is tried once more before the banner", async (t) => {
+  const pi = fakePi(t, { CAM_SIZE: "128G" })
+  let configGets = 0
+  const inner = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    if (String(input) === "/api/setup/config" && (init?.method ?? "GET") === "GET") {
+      configGets++
+      if (configGets === 1) return new Response("", { status: 500 })
+    }
+    return inner(input, init)
+  }
+  assert.equal(await configDraft.load(), true)
+  assert.equal(configDraft.getState().status, "ready")
+  assert.equal(configDraft.getState().loadError, null)
+  assert.equal(configDraft.getState().original.CAM_SIZE, "128G")
+  assert.ok(configGets >= 2)
+  void pi
 })
 
 test("a live setting saves at once with the full active config, and is put back if the save fails", async (t) => {

@@ -1,0 +1,281 @@
+#!/bin/bash
+# usb-watchdog - SentryUSB "car silently stopped using the drive" watchdog + USB/SD event logger.
+# Fork extra. Re-presents the gadget when the car should be recording and has gone quiet. DIRTY_RATIO stays under SentryUSB control. Log: /mutable/usb-watchdog.log  Settings: /mutable/usb-watchdog.conf
+# Modes: (none)            daemon (systemd: usb-watchdog.service)
+#        --dry-run         daemon that logs decisions but never reconnects
+#        --once            sample ~10s, print the current decision, change nothing
+#        --reconnect-test  one guarded reconnect now (refuses if the car used the drive in the last 60s)
+# Complements SentryUSB's built-in gadget_stall_watchdog, whose write-stall trigger is
+# disabled whenever the archive (home Wi-Fi) is reachable - i.e. it never fires at home.
+set -u
+LOG=/mutable/usb-watchdog.log
+STATE=/run/usb-watchdog.state
+G=/sys/kernel/config/usb_gadget/sentryusb
+GATE=/mutable/sentryusb-ble-gate.txt
+GADGET_LOCK=/tmp/sentryusb_gadget_cycle.lock
+SNAP_LOCK_DIR=/backingfiles/snapshots
+CAM=/backingfiles/cam_disk.bin
+STALL_SECS=300      # no car reads/writes for this long while it should be recording => reconnect
+COOLDOWN=900        # min seconds between reconnects
+BACKOFF=3600        # min seconds between reconnects after MAX_FAILS failed ones in a row
+MAX_FAILS=3
+VERIFY_SECS=180     # car must touch the drive within this long after a reconnect to count as success
+GATE_MAX_AGE=180    # BLE car-state file must be fresher than this, else never act
+CHECK_EVERY=30
+PROBE_EVERY=2
+HEARTBEAT=1800
+MAX_LOG=1048576
+DRY_RUN=0
+DIRTY_BYTES=0        # 0 = do NOT touch vm.dirty_*; SentryUSB's own DIRTY_RATIO=5 setting is the cap now (set >0 only to override it)
+BOOT_GRACE=600       # never act in the first N seconds after boot (SentryUSB is still starting / snapshotting)
+MAX_PER_DAY=3        # hard cap on reconnects in any rolling 24 h, persisted across restarts
+HISTORY=/mutable/usb-watchdog.history   # epoch seconds of every reconnect we did
+EXT_QUIET=900        # stay quiet this long after ANY other re-present (SentryUSB's own watchdog)
+API=http://127.0.0.1/api/drives/status
+DATA_DISK=""         # auto-detected from /backingfiles (whole disk of the data partition)
+[ -r /mutable/usb-watchdog.conf ] && . /mutable/usb-watchdog.conf
+MODE=${1:-run}
+[ "$MODE" = --dry-run ] && DRY_RUN=1
+
+ts(){ date '+%Y-%m-%d %H:%M:%S %Z'; }
+rotate(){ local s; s=$(stat -c %s "$LOG" 2>/dev/null || echo 0); [ "$s" -gt "$MAX_LOG" ] && mv -f "$LOG" "$LOG.1"; return 0; }
+log(){ local l; l="$(ts) $*"; echo "$l" >> "$LOG"; echo "$l"; rotate; }   # stdout goes to the journal (journalctl -u usb-watchdog)
+fs_pid(){ pgrep -x file-storage 2>/dev/null | head -n1; }
+io_total(){ awk '$1=="rchar:"||$1=="wchar:"{s+=$2} END{print s+0}' "/proc/$1/io" 2>/dev/null || echo 0; }
+udc_bound(){ cat "$G/UDC" 2>/dev/null; }
+udc_state(){ cat /sys/class/udc/*/state 2>/dev/null | head -n1; }
+lun0(){ cat "$G/functions/mass_storage.0/lun.0/file" 2>/dev/null; }
+gate_get(){ awk -F= -v k="$1" '$1==k{print $2}' "$GATE" 2>/dev/null; }
+hm(){ date -d "@$1" '+%H:%M:%S' 2>/dev/null; }
+cam_busy(){ findmnt -rn --mountpoint /mnt/cam >/dev/null 2>&1 || findmnt -rn --mountpoint /mnt/music >/dev/null 2>&1; }
+
+SENTRY=""; SHIFT=""; GATE_AGE=99999; WHY=""
+car_should_record(){
+  local now upd; now=$(date +%s)
+  SENTRY=$(gate_get sentry_mode); SHIFT=$(gate_get shift_state); upd=$(gate_get updated)
+  GATE_AGE=$(( now - ${upd:-0} ))
+  if [ "$GATE_AGE" -gt "$GATE_MAX_AGE" ]; then WHY="BLE car state stale (${GATE_AGE}s old)"; return 1; fi
+  # The gate file writes Debug names (Drive, Reverse, Neutral). Older lines used D/R/N.
+  case "$SHIFT" in D|R|N|Drive|Reverse|Neutral) WHY="driving (shift=$SHIFT)"; return 0;; esac
+  # Quiet is armed and still recording. Idle is not: the car is awake and writes nothing.
+  case "$SENTRY" in Armed|Aware|Panic|Quiet) WHY="Sentry active (sentry_mode=$SENTRY)"; return 0;; esac
+  WHY="car not expected to record (sentry_mode=${SENTRY:-?}, shift=${SHIFT:-?})"; return 1
+}
+
+detect_disk(){ local src; src=$(findmnt -no SOURCE /backingfiles 2>/dev/null); DATA_DISK=$(lsblk -no PKNAME "$src" 2>/dev/null | head -n1); [ -n "$DATA_DISK" ] || DATA_DISK=sda; }
+detect_disk
+inode_locked(){ local i; i=$(stat -c %i "$1" 2>/dev/null) || return 1; awk -v i="$i" '{split($6,a,":"); if (a[3]==i) f=1} END{exit f?0:1}' /proc/locks; }
+# true when SentryUSB is archiving / syncing / snapshotting / cycling the gadget, or when that cannot be told (fail safe)
+BUSY_WHY=""
+archive_busy(){
+  inode_locked /tmp/archive-cycle.lock && { BUSY_WHY="archive-cycle lock held"; return 0; }
+  inode_locked /tmp/sentryusb_gadget_cycle.lock && { BUSY_WHY="gadget-cycle lock held"; return 0; }
+  inode_locked /backingfiles/snapshots && { BUSY_WHY="snapshot lock held"; return 0; }
+  pgrep -x rsync >/dev/null 2>&1 && { BUSY_WHY="rsync running"; return 0; }
+  pgrep -x rclone >/dev/null 2>&1 && { BUSY_WHY="rclone running"; return 0; }
+  cam_busy && { BUSY_WHY="cam/music image mounted locally"; return 0; }
+  local j; j=$(curl -s -m 3 "$API" 2>/dev/null)
+  case "$j" in
+    *'"archive_work_running":false'*'"archiving":false'*|*'"archiving":false'*'"archive_work_running":false'*) ;;
+    *) BUSY_WHY="SentryUSB status says archiving or is unreadable"; return 0;;
+  esac
+  case "$j" in *'"importing":true'*) BUSY_WHY="importing"; return 0;; esac
+  find /mutable -maxdepth 1 -name 'gadget_stall_*.log' -mmin -$((EXT_QUIET / 60)) 2>/dev/null | grep -q . && { BUSY_WHY="SentryUSB's own stall watchdog acted recently"; return 0; }
+  BUSY_WHY=""; return 1
+}
+hist_prune(){ local now cut; now=$(date +%s); cut=$((now - 86400)); [ -f "$HISTORY" ] && awk -v c="$cut" '$1>=c' "$HISTORY" > "$HISTORY.tmp" 2>/dev/null && mv -f "$HISTORY.tmp" "$HISTORY"; return 0; }
+hist_count(){ hist_prune; if [ -f "$HISTORY" ]; then wc -l < "$HISTORY"; else echo 0; fi; }
+hist_last(){ if [ -f "$HISTORY" ] && [ -s "$HISTORY" ]; then tail -n1 "$HISTORY"; else echo 0; fi; }
+STARTED=0; LAST_PID=""; LAST_TOT=0; NOW0=$(date +%s); LAST_IO=$NOW0; LAST_REAL_IO=0
+update_activity(){
+  local now pid tot mt; now=$(date +%s); pid=$(fs_pid)
+  if [ "$pid" != "$LAST_PID" ]; then
+    [ "$STARTED" = 1 ] && log "EVENT gadget storage thread ${LAST_PID:-none} -> ${pid:-none} (drive re-presented/unbound; UDC='$(udc_bound)' state=$(udc_state))"
+    LAST_PID=$pid; LAST_TOT=0; [ -n "$pid" ] && LAST_TOT=$(io_total "$pid")
+    LAST_IO=$now
+  fi
+  if [ -n "$pid" ]; then
+    tot=$(io_total "$pid")
+    if [ "$tot" != "$LAST_TOT" ]; then LAST_TOT=$tot; LAST_IO=$now; LAST_REAL_IO=$now; fi
+  fi
+  mt=$(stat -c %Y "$CAM" 2>/dev/null || echo 0)
+  if [ "$mt" -le "$now" ]; then
+    [ "$mt" -gt "$LAST_REAL_IO" ] && LAST_REAL_IO=$mt
+    [ "$mt" -gt "$LAST_IO" ] && LAST_IO=$mt
+  fi
+  echo "last_io=$LAST_REAL_IO pid=$pid" > "$STATE.tmp" 2>/dev/null && mv -f "$STATE.tmp" "$STATE"
+  return 0
+}
+
+D_SINCE=0; D_TOT=0; D_LOGGED=0; SD_PREV=""; SD_SINCE=0; SD_LOGGED=0
+probe(){
+  local now pid st tot r w done_; now=$(date +%s); pid=$LAST_PID; st=""
+  [ -n "$pid" ] && st=$(awk '{print $3}' "/proc/$pid/stat" 2>/dev/null)
+  if [ "$st" = D ]; then
+    tot=$(io_total "$pid")
+    if [ "$D_SINCE" -eq 0 ] || [ "$tot" != "$D_TOT" ]; then D_SINCE=$now; D_TOT=$tot; fi
+    if [ $((now - D_SINCE)) -ge 6 ] && [ "$D_LOGGED" = 0 ]; then
+      D_LOGGED=1
+      log "STALL-PROBE gadget storage thread stuck in D state with no progress for >=$((now - D_SINCE))s: wchan=$(cat /proc/$pid/wchan 2>/dev/null) disk_inflight=[$(cat /sys/block/$DATA_DISK/inflight 2>/dev/null | tr -s ' ')] stack=[$(head -n 8 /proc/$pid/stack 2>/dev/null | awk '{print $2}' | tr '\n' ' ')]"
+    fi
+  else
+    [ "$D_LOGGED" = 1 ] && log "STALL-PROBE gadget storage thread unblocked after ~$((now - D_SINCE))s"
+    D_SINCE=0; D_LOGGED=0
+  fi
+  read -r r w < /sys/block/$DATA_DISK/inflight 2>/dev/null || { r=0; w=0; }
+  done_=$(awk -v d="$DATA_DISK" '$3==d{print $4+$8}' /proc/diskstats 2>/dev/null)
+  if [ $((r + w)) -gt 0 ] && [ "$done_" = "$SD_PREV" ]; then
+    [ "$SD_SINCE" -eq 0 ] && SD_SINCE=$((now - PROBE_EVERY))
+    if [ $((now - SD_SINCE)) -ge 5 ] && [ "$SD_LOGGED" = 0 ]; then
+      SD_LOGGED=1; log "STALL-PROBE data drive $DATA_DISK: $r read + $w write request(s) in flight, none completed for >=$((now - SD_SINCE))s"
+    fi
+  else
+    [ "$SD_LOGGED" = 1 ] && log "STALL-PROBE data drive $DATA_DISK completing requests again after ~$((now - SD_SINCE))s"
+    SD_SINCE=0; SD_LOGGED=0
+  fi
+  SD_PREV=$done_
+}
+
+enforce_dirty(){
+  [ "${DIRTY_BYTES:-0}" -gt 0 ] || return 0
+  local cur; cur=$(cat /proc/sys/vm/dirty_bytes 2>/dev/null)
+  if [ "$cur" != "$DIRTY_BYTES" ]; then
+    echo "$DIRTY_BYTES" > /proc/sys/vm/dirty_bytes && log "TUNE vm.dirty_bytes $cur -> $DIRTY_BYTES (dirty_ratio was $(cat /proc/sys/vm/dirty_ratio)); limits flush stalls that make the car reset the USB drive"
+  fi
+}
+
+# Close the gap after archiveloop (or any other writer) sets dirty_ratio,
+# which zeroes dirty_bytes, until the next main-loop CHECK_EVERY tick (30s).
+# This is our script, not a SentryUSB-managed file, and survives SentryUSB updates.
+enforce_dirty_loop(){
+  [ "${DIRTY_BYTES:-0}" -gt 0 ] || return 0
+  while true; do
+    enforce_dirty
+    sleep 0.1
+  done
+}
+
+
+DECISION=""; DETAIL=""
+decide(){
+  local now age ub; now=$(date +%s); age=$((now - LAST_IO)); ub=$(udc_bound)
+  if [ -z "$ub" ] || [ -z "$(lun0)" ] || [ -z "$LAST_PID" ]; then
+    DECISION=GADGET_DOWN; DETAIL="drive not presented (UDC='$ub') - SentryUSB disconnected it on purpose (archive/fsck/boot); not acting"; return
+  fi
+  if [ "$(cut -d. -f1 /proc/uptime)" -lt "$BOOT_GRACE" ]; then DECISION=BOOT_GRACE; DETAIL="uptime under ${BOOT_GRACE}s"; return; fi
+  if [ "$(udc_state)" != configured ]; then DECISION=CAR_NOT_CONNECTED; DETAIL="UDC state=$(udc_state); not a silent-stall case (SentryUSB's own watchdog handles link problems)"; return; fi
+  if ! car_should_record; then DECISION=CAR_IDLE; DETAIL="$WHY; last car I/O $(hm $LAST_REAL_IO)"; return; fi
+  if [ "$age" -lt 90 ]; then DECISION=OK; DETAIL="car is using the drive (last I/O ${age}s ago); $WHY"; return; fi
+  if [ "$age" -lt "$STALL_SECS" ]; then DECISION=QUIET; DETAIL="no car I/O for ${age}s (reconnect at ${STALL_SECS}s); $WHY"; return; fi
+  DECISION=STALLED; DETAIL="no car I/O for ${age}s (last $(hm $LAST_REAL_IO)) while $WHY; UDC state=$(udc_state)"
+}
+
+LAST_ACTION=0; FAILS=0; VERIFY_UNTIL=0; ACTION_TS=0; BLOCK=""; BLOCK_KEY=""
+reconnect(){
+  local reason=$1 rc
+  log "ACTION reconnect: $reason"
+  log "  evidence: UDC=$(udc_bound) state=$(udc_state) lun0=$(lun0) fs_pid=${LAST_PID:-none} io=[$(tr '\n' ' ' < /proc/${LAST_PID:-0}/io 2>/dev/null)] cam_mtime=$(hm $(stat -c %Y $CAM)) gate=[$(tr '\n' ' ' < $GATE 2>/dev/null)]"
+  log "  last kernel USB events: $(dmesg --time-format iso 2>/dev/null | grep -E 'dwc2|configfs-gadget' | tail -n 6 | cut -c1-19,33- | tr '\n' '|')"
+  (
+    flock -w 60 209 || { log "  skipped: SentryUSB gadget lock busy for 60s"; exit 3; }
+    exec 208<"$SNAP_LOCK_DIR" || exit 3
+    flock -n 208 || { log "  skipped: SentryUSB snapshot in progress"; exit 3; }
+    udc=$(udc_bound)
+    { [ -n "$udc" ] && [ -n "$(lun0)" ]; } || { log "  skipped: SentryUSB disconnected the drive meanwhile"; exit 3; }
+    cam_busy && { log "  skipped: cam image mounted locally by SentryUSB"; exit 3; }
+    archive_busy && { log "  skipped under lock: $BUSY_WHY"; exit 3; }
+    echo "$(date +%s)" >> "$HISTORY"
+    echo "" > "$G/UDC" || { log "  ERROR: unbind failed"; exit 4; }
+    sleep 3
+    for i in 1 2 3; do echo "$udc" > "$G/UDC" 2>/dev/null && exit 0; sleep 2; done
+    log "  ERROR: rebind failed 3x - falling back to SentryUSB disable/enable_gadget.sh"
+    /root/bin/disable_gadget.sh >/dev/null 2>&1; sleep 2
+    /root/bin/enable_gadget.sh >/dev/null 2>&1 && exit 0
+    log "  CRITICAL: enable_gadget.sh failed - drive NOT presented"; exit 5
+  ) 209>"$GADGET_LOCK"
+  rc=$?
+  if [ "$rc" = 3 ]; then return 1; fi
+  ACTION_TS=$(date +%s); LAST_ACTION=$ACTION_TS; VERIFY_UNTIL=$((ACTION_TS + VERIFY_SECS))
+  log "  reconnect done (rc=$rc, UDC='$(udc_bound)' state=$(udc_state)); waiting up to ${VERIFY_SECS}s for the car to use the drive"
+  return 0
+}
+verify_check(){
+  [ "$VERIFY_UNTIL" -gt 0 ] || return 0
+  local now; now=$(date +%s)
+  if [ "$LAST_REAL_IO" -gt "$ACTION_TS" ]; then
+    log "VERIFY ok: car used the drive $((LAST_REAL_IO - ACTION_TS))s after reconnect; enumeration: $(dmesg --time-format iso 2>/dev/null | grep -E 'dwc2' | tail -n 3 | cut -c12-19,33- | tr '\n' '|')"
+    FAILS=0; VERIFY_UNTIL=0
+  elif [ "$now" -ge "$VERIFY_UNTIL" ]; then
+    FAILS=$((FAILS + 1)); VERIFY_UNTIL=0
+    log "VERIFY failed: no car I/O within ${VERIFY_SECS}s of reconnect (consecutive failures=$FAILS)"
+  fi
+}
+maybe_act(){
+  local now wait n; now=$(date +%s); wait=$COOLDOWN
+  [ "$FAILS" -ge "$MAX_FAILS" ] && wait=$BACKOFF
+  n=$(hist_last); [ "$n" -gt "$LAST_ACTION" ] && LAST_ACTION=$n
+  n=$(hist_count)
+  if [ "$n" -ge "$MAX_PER_DAY" ]; then BLOCK_KEY=daycap; BLOCK="daily cap: $n reconnects in the last 24h (max $MAX_PER_DAY); not acting until the oldest ages out"; return 1; fi
+  if archive_busy; then BLOCK_KEY="busy-$BUSY_WHY"; BLOCK="not re-presenting: $BUSY_WHY"; return 1; fi
+  if [ "$LAST_ACTION" -gt 0 ] && [ $((now - LAST_ACTION)) -lt "$wait" ]; then
+    BLOCK_KEY=rate$FAILS; BLOCK="rate limit: last reconnect $((now - LAST_ACTION))s ago, next allowed after ${wait}s (consecutive failures=$FAILS)"; return 1
+  fi
+  if cam_busy; then BLOCK_KEY=busy; BLOCK="SentryUSB has the cam image mounted locally"; return 1; fi
+  if [ "$DRY_RUN" = 1 ]; then BLOCK_KEY=dry; BLOCK="DRY RUN - would reconnect now"; return 1; fi
+  BLOCK_KEY=""; reconnect "$DETAIL"
+}
+
+kfollow(){
+  dmesg -W --time-format iso 2>/dev/null | grep --line-buffered -E 'dwc2|configfs-gadget|Mass Storage|LUN:|mmc0|mmcblk0|usb 3-|usb 4-|xhci|uas|usb-storage|sd 1:0|sda|blocked for more' | while IFS= read -r line; do
+    li=$(awk '{split($1,a,"="); print a[2]}' "$STATE" 2>/dev/null); now=$(date +%s); extra=""
+    [ -n "$li" ] && [ "$li" -gt 0 ] && extra=" [car last used drive $((now - li))s ago]"
+    log "KERNEL ${line}${extra}"
+  done
+}
+
+sample_once(){
+  update_activity
+  local mt; mt=$(stat -c %Y "$CAM" 2>/dev/null || echo 0); LAST_IO=$mt; LAST_REAL_IO=$mt
+  sleep 10; update_activity
+}
+
+case "$MODE" in
+  --once)
+    sample_once; decide; DRY_RUN=1
+    echo "decision=$DECISION"; echo "detail=$DETAIL"
+    echo "udc=$(udc_bound) udc_state=$(udc_state) lun0=$(lun0) storage_thread=${LAST_PID:-none} last_car_io=$(hm $LAST_REAL_IO)"
+    echo "ble_gate: sentry_mode=${SENTRY:-?} shift=${SHIFT:-?} age=${GATE_AGE}s"
+    [ "$DECISION" = STALLED ] && { maybe_act; echo "action=$BLOCK"; }
+    exit 0;;
+  --reconnect-test)
+    sample_once; decide
+    now=$(date +%s)
+    if [ $((now - LAST_REAL_IO)) -lt 60 ]; then echo "REFUSED: car used the drive $((now - LAST_REAL_IO))s ago - not interrupting it"; exit 1; fi
+    archive_busy && { echo "REFUSED: $BUSY_WHY"; exit 1; }
+    reconnect "manual test (decision was $DECISION: $DETAIL)" || exit 1
+    while [ "$VERIFY_UNTIL" -gt 0 ]; do sleep 5; update_activity; verify_check; done
+    exit 0;;
+esac
+
+trap 'kill $KPID $DPID 2>/dev/null; echo "$(date "+%Y-%m-%d %H:%M:%S %Z") STOP usb-watchdog" >> $LOG' EXIT
+log "START usb-watchdog (stall=${STALL_SECS}s cooldown=${COOLDOWN}s backoff=${BACKOFF}s after ${MAX_FAILS} failures, verify=${VERIFY_SECS}s, dry_run=$DRY_RUN)"
+kfollow & KPID=$!
+DPID=""
+update_activity; STARTED=1
+enforce_dirty
+enforce_dirty_loop & DPID=$!
+STALL_N=0; n=0; PREV_DEC=""; PREV_BLOCK=""; LAST_HB=$(date +%s); STEPS=$((CHECK_EVERY / PROBE_EVERY))
+while true; do
+  update_activity; probe
+  if [ $((n % STEPS)) -eq 0 ]; then
+    enforce_dirty; verify_check; decide
+    if [ "$DECISION" != "$PREV_DEC" ]; then log "STATE ${PREV_DEC:-start} -> $DECISION: $DETAIL"; PREV_DEC=$DECISION; PREV_BLOCK=""; fi
+    if [ "$DECISION" = STALLED ]; then STALL_N=$((STALL_N + 1)); else STALL_N=0; fi
+    if [ "$DECISION" = STALLED ] && [ "$STALL_N" -ge 2 ] && [ "$VERIFY_UNTIL" -eq 0 ]; then
+      if ! maybe_act && [ -n "$BLOCK_KEY" ] && [ "$BLOCK_KEY" != "$PREV_BLOCK" ]; then log "HOLD: $BLOCK"; PREV_BLOCK=$BLOCK_KEY; fi
+    fi
+    now=$(date +%s)
+    if [ $((now - LAST_HB)) -ge "$HEARTBEAT" ]; then LAST_HB=$now; log "HEARTBEAT $DECISION: $DETAIL"; fi
+  fi
+  n=$((n + 1)); sleep "$PROBE_EVERY"
+done

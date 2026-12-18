@@ -20,7 +20,9 @@
 //! every run. RecentClips files don't change once written.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OpenFlags};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -44,6 +46,67 @@ pub fn front_verdict(path: &Path) -> anyhow::Result<Verdict> {
     Ok(if scan.gear_frames == 0 { Verdict::NoData } else if scan.out_of_park_frames > 0 { Verdict::Driving } else { Verdict::Parked })
 }
 
+/// One telemetry row used when a clip has no in-clip gear.
+/// Odometer is miles. Coordinates are only used when odometer is absent.
+#[derive(Clone, Copy, Debug)]
+pub struct MotionSample {
+    pub ts: i64,
+    pub odometer_mi: Option<f64>,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+}
+
+/// Odometer change, in miles, that counts as the car moving during a clip.
+const ODO_MOVE_MI: f64 = 0.01;
+/// GPS displacement, in meters, that counts as moving when no odometer exists.
+const GPS_MOVE_M: f64 = 80.0;
+/// GPS displacement at or under this, with the window bracketed, counts as parked.
+const GPS_STILL_M: f64 = 40.0;
+
+/// Classify a one-minute clip from telemetry when the file itself has no gear.
+///
+/// `start`/`end` are unix seconds. Returns `None` when the window is not
+/// covered: the caller keeps the safe no-data behavior. Samples must be
+/// sorted by `ts`. Movement is measured on `[start-30s, end+30s]` so the
+/// next minute is not charged to this clip.
+pub fn classify_window(start: i64, end: i64, samples: &[MotionSample]) -> Option<Verdict> {
+    if end <= start { return None; }
+    let motion: Vec<&MotionSample> = samples.iter().filter(|s| s.ts >= start - 30 && s.ts <= end + 30).collect();
+    if motion.len() < 2 { return None; }
+    let bracketed = samples.iter().any(|s| s.ts >= start - 90 && s.ts <= start + 30)
+        && samples.iter().any(|s| s.ts >= end - 30 && s.ts <= end + 90);
+    let odo: Vec<f64> = motion.iter().filter_map(|s| s.odometer_mi).filter(|m| m.is_finite() && *m >= 0.0).collect();
+    if odo.len() >= 2 {
+        let min = odo.iter().copied().fold(f64::MAX, f64::min);
+        let max = odo.iter().copied().fold(f64::MIN, f64::max);
+        if max - min > ODO_MOVE_MI { return Some(Verdict::Driving); }
+        if bracketed { return Some(Verdict::Parked); }
+        return None;
+    }
+    let gps: Vec<(f64, f64)> = motion.iter().filter_map(|s| match (s.latitude, s.longitude) {
+        (Some(lat), Some(lon)) if lat.is_finite() && lon.is_finite() && (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) => Some((lat, lon)),
+        _ => None,
+    }).collect();
+    if gps.len() < 2 { return None; }
+    let mut farthest = 0.0_f64;
+    for (i, a) in gps.iter().enumerate() {
+        for b in gps.iter().skip(i + 1) { farthest = farthest.max(haversine_m(*a, *b)); }
+    }
+    if farthest > GPS_MOVE_M { return Some(Verdict::Driving); }
+    if bracketed && farthest <= GPS_STILL_M { return Some(Verdict::Parked); }
+    None
+}
+
+fn haversine_m(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let r = 6_371_000.0;
+    let (lat1, lon1) = (a.0.to_radians(), a.1.to_radians());
+    let (lat2, lon2) = (b.0.to_radians(), b.1.to_radians());
+    let dlat = lat2 - lat1;
+    let dlon = lon2 - lon1;
+    let h = (dlat / 2.0).sin().powi(2) + lat1.cos() * lat2.cos() * (dlon / 2.0).sin().powi(2);
+    2.0 * r * h.sqrt().asin()
+}
+
 /// Accept the dated snapshot index and flat RecentClips paths.
 /// Return the recording path without its camera suffix.
 fn recording(line: &str) -> Option<&str> {
@@ -62,8 +125,10 @@ fn recording(line: &str) -> Option<&str> {
 #[derive(Default)]
 pub struct Known {
     pub verdicts: BTreeMap<String, Verdict>,
-    /// Device-level evidence must outlive the candidate that supplied it.
+    /// In-clip gear seen on this device. Telemetry verdicts do not set this.
     pub has_data: bool,
+    /// Recordings whose verdict came from odometer or GPS, not in-clip gear.
+    pub telemetry: BTreeSet<String>,
 }
 
 pub struct Outcome {
@@ -79,6 +144,11 @@ pub struct Outcome {
 /// `known` is what earlier runs remembered; `read` checks one recording's
 /// front file (None when it can't be read).
 pub fn select(candidates: &str, known: &Known, mut read: impl FnMut(&str) -> Option<Verdict>) -> Outcome {
+    select_tagged(candidates, known, |rec| read(rec).map(|v| (v, false)))
+}
+
+/// The bool is true when the verdict came from telemetry rather than in-clip gear.
+fn select_tagged(candidates: &str, known: &Known, mut read: impl FnMut(&str) -> Option<(Verdict, bool)>) -> Outcome {
     let recordings: BTreeSet<&str> = candidates.lines().filter_map(recording).collect();
     // The newest recording may still have been recording when the snapshot
     // was taken. A Park or no-data verdict read from that partial copy is
@@ -87,19 +157,31 @@ pub fn select(candidates: &str, known: &Known, mut read: impl FnMut(&str) -> Opt
     let newest = recordings.last().copied();
     let mut verdicts = BTreeMap::new();
     let mut remembered = BTreeMap::new();
+    let mut remembered_telemetry = BTreeSet::new();
+    let mut sei_evidence = false;
     let mut unsure = 0;
     for &rec in &recordings {
-        let (verdict, fresh) = match known.verdicts.get(rec) { Some(&v) => (Some(v), false), None => (read(rec), true) };
+        let (verdict, fresh, from_telemetry) = match known.verdicts.get(rec) {
+            Some(&v) => (Some(v), false, known.telemetry.contains(rec)),
+            None => match read(rec) {
+                Some((v, tel)) => (Some(v), true, tel),
+                None => (None, true, false),
+            },
+        };
         match verdict {
             Some(v) => {
                 verdicts.insert(rec, v);
-                if !(fresh && Some(rec) == newest && v != Verdict::Driving) { remembered.insert(rec.to_owned(), v); }
+                let keep_memory = !(fresh && Some(rec) == newest && v != Verdict::Driving);
+                if keep_memory {
+                    remembered.insert(rec.to_owned(), v);
+                    if from_telemetry { remembered_telemetry.insert(rec.to_owned()); }
+                }
+                if !from_telemetry && v != Verdict::NoData { sei_evidence = true; }
             }
             None => unsure += 1,
         }
     }
-    let car_has_data = known.has_data
-        || known.verdicts.values().chain(verdicts.values()).any(|&v| v != Verdict::NoData);
+    let car_has_data = known.has_data || sei_evidence;
     let keep = |rec: &str| match verdicts.get(rec) {
         None | Some(Verdict::Driving) => true,
         Some(Verdict::Parked) => false,
@@ -107,34 +189,110 @@ pub fn select(candidates: &str, known: &Known, mut read: impl FnMut(&str) -> Opt
     };
     let kept = candidates.lines().filter(|line| recording(line).is_none_or(keep)).map(str::to_owned).collect();
     let count = |want| verdicts.values().filter(|&&v| v == want).count();
-    Outcome { kept, remembered: Known { verdicts: remembered, has_data: car_has_data }, driving: count(Verdict::Driving), parked: count(Verdict::Parked), no_data: count(Verdict::NoData), unsure }
+    Outcome {
+        kept,
+        remembered: Known { verdicts: remembered, has_data: car_has_data, telemetry: remembered_telemetry },
+        driving: count(Verdict::Driving), parked: count(Verdict::Parked), no_data: count(Verdict::NoData), unsure,
+    }
 }
 
 const HAS_DATA_MARKER: &str = "# tesla-data-seen";
 
 fn read_known(path: &Path) -> Known {
     let text = std::fs::read_to_string(path).unwrap_or_default();
-    let verdicts: BTreeMap<_, _> = text.lines()
-        .filter_map(|line| { let (rec, word) = line.split_once(' ')?; Some((rec.to_owned(), Verdict::parse(word)?)) })
-        .collect();
+    let mut verdicts = BTreeMap::new();
+    let mut telemetry = BTreeSet::new();
+    for line in text.lines() {
+        let Some((rec, word)) = line.split_once(' ') else { continue };
+        let (base, from_telemetry) = match word.strip_suffix("-telemetry") {
+            Some(base) => (base, true),
+            None => (word, false),
+        };
+        let Some(verdict) = Verdict::parse(base) else { continue };
+        if from_telemetry { telemetry.insert(rec.to_owned()); }
+        verdicts.insert(rec.to_owned(), verdict);
+    }
     // Old cache files have no marker, but their gear verdicts are still evidence.
+    // A parked-telemetry line is not: that clip had no in-clip gear.
     let has_data = text.lines().any(|line| line == HAS_DATA_MARKER)
-        || verdicts.values().any(|&v| v != Verdict::NoData);
-    Known { verdicts, has_data }
+        || verdicts.iter().any(|(rec, v)| *v != Verdict::NoData && !telemetry.contains(rec));
+    Known { verdicts, has_data, telemetry }
+}
+
+fn verdict_word(rec: &str, verdict: Verdict, telemetry: &BTreeSet<String>) -> &'static str {
+    match (verdict, telemetry.contains(rec)) {
+        (Verdict::Driving, true) => "driving-telemetry",
+        (Verdict::Parked, true) => "parked-telemetry",
+        _ => verdict.word(),
+    }
+}
+
+fn classify_recording(rec: &str, samples: &[MotionSample]) -> Option<Verdict> {
+    let (start, end) = crate::aggregate_telemetry::window_for_route_file(rec)?;
+    classify_window(start, end, samples)
+}
+
+fn load_motion(path: &Path) -> Vec<MotionSample> {
+    let Ok(conn) = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY) else { return Vec::new() };
+    let _ = conn.busy_timeout(std::time::Duration::from_secs(3));
+    let _ = conn.pragma_update(None, "query_only", true);
+    if let Some(rows) = query_motion(&conn, true) { return rows; }
+    query_motion(&conn, false).unwrap_or_default()
+}
+
+fn query_motion(conn: &Connection, with_gps: bool) -> Option<Vec<MotionSample>> {
+    let sql = if with_gps {
+        "SELECT ts, odometer_mi, latitude, longitude FROM telemetry_samples ORDER BY ts"
+    } else {
+        "SELECT ts, odometer_mi, NULL, NULL FROM telemetry_samples ORDER BY ts"
+    };
+    let mut stmt = conn.prepare(sql).ok()?;
+    let rows = stmt.query_map([], |row| {
+        Ok(MotionSample { ts: row.get(0)?, odometer_mi: row.get(1)?, latitude: row.get(2)?, longitude: row.get(3)? })
+    }).ok()?;
+    let mut out = Vec::new();
+    for row in rows { out.push(row.ok()?); }
+    Some(out)
 }
 
 /// The `filter-recent-driving` command. Writes the filtered list to `output`
 /// and returns a one-line summary for the archive log.
 pub fn filter_file(root: &Path, input: &Path, output: &Path, remember: &Path) -> anyhow::Result<String> {
+    let db = PathBuf::from(crate::db::DEFAULT_DATA_PATH);
+    filter_file_with(root, input, output, remember, if db.is_file() { Some(db.as_path()) } else { None })
+}
+
+fn filter_file_with(root: &Path, input: &Path, output: &Path, remember: &Path, db: Option<&Path>) -> anyhow::Result<String> {
     anyhow::ensure!(input != output, "input and output must differ");
     let candidates = std::fs::read_to_string(input)?;
-    let outcome = select(&candidates, &read_known(remember), |rec| front_verdict(&root.join(format!("{rec}-front.mp4"))).ok());
+    let motion = db.map(load_motion).unwrap_or_default();
+    // A cached nodata line is not final. It may be from before this check
+    // consulted telemetry, or from a minute that had no samples yet. Ask again.
+    // A clip that is still unclassified is written back as nodata.
+    let mut known = read_known(remember);
+    let retry: Vec<String> = known.verdicts.iter()
+        .filter(|(rec, verdict)| **verdict == Verdict::NoData && !known.telemetry.contains(*rec))
+        .map(|(rec, _)| (*rec).clone())
+        .collect();
+    for rec in retry { known.verdicts.remove(&rec); }
+    let outcome = select_tagged(&candidates, &known, |rec| {
+        match front_verdict(&root.join(format!("{rec}-front.mp4"))).ok() {
+            Some(v @ Verdict::Driving) | Some(v @ Verdict::Parked) => Some((v, false)),
+            Some(Verdict::NoData) => match classify_recording(rec, &motion) {
+                Some(v) => Some((v, true)),
+                None => Some((Verdict::NoData, false)),
+            },
+            None => None,
+        }
+    });
     let mut list = outcome.kept.join("\n");
     if !list.is_empty() { list.push('\n') }
     std::fs::write(output, list)?;
     // Best effort: losing this file requires relearning whether the car emits data.
     let mut lines = if outcome.remembered.has_data { format!("{HAS_DATA_MARKER}\n") } else { String::new() };
-    lines.extend(outcome.remembered.verdicts.iter().map(|(rec, v)| format!("{rec} {}\n", v.word())));
+    lines.extend(outcome.remembered.verdicts.iter().map(|(rec, v)| {
+        format!("{rec} {}\n", verdict_word(rec, *v, &outcome.remembered.telemetry))
+    }));
     let tmp = remember.with_extension("tmp");
     if std::fs::write(&tmp, lines).is_ok() { let _ = std::fs::rename(&tmp, remember); }
     let skipped = candidates.lines().count() - outcome.kept.len();
@@ -306,5 +464,101 @@ mod tests {
         for other in ["SavedClips/2026-11-09_10-00-00/2026-11-09_10-00-00-front.mp4", "RecentClips/../2026-11-09_10-00-00-front.mp4", "RecentClips/x.mp4", "RecentClips/sub/2026-11-09_10-00-00-front.mp4", "RecentClips/2026-11-08/2026-11-09_10-00-00-front.mp4", "RecentClips/2026-99-99_10-00-00-front.mp4"] {
             assert_eq!(recording(other), None, "{other}");
         }
+    }
+
+    fn at(ts: i64, odo: Option<f64>) -> MotionSample {
+        MotionSample { ts, odometer_mi: odo, latitude: None, longitude: None }
+    }
+
+    #[test]
+    fn flat_odometer_across_a_gearless_clip_is_parked() {
+        let start = 1_700_000_000;
+        let samples = [at(start - 10, Some(100.0)), at(start + 50, Some(100.004))];
+        assert_eq!(classify_window(start, start + 60, &samples), Some(Verdict::Parked));
+    }
+
+    #[test]
+    fn odometer_increase_across_a_gearless_clip_is_driving() {
+        let start = 1_700_000_000;
+        let samples = [at(start, Some(100.0)), at(start + 45, Some(100.2))];
+        assert_eq!(classify_window(start, start + 60, &samples), Some(Verdict::Driving));
+    }
+
+    #[test]
+    fn a_single_sample_or_a_window_that_misses_the_end_stays_unclassified() {
+        let start = 1_700_000_000;
+        assert_eq!(classify_window(start, start + 60, &[at(start + 10, Some(100.0))]), None);
+        let early = [at(start, Some(100.0)), at(start + 10, Some(100.0))];
+        assert_eq!(classify_window(start, start + 60, &early), None);
+    }
+
+    #[test]
+    fn gps_movement_classifies_when_odometer_is_absent() {
+        let start = 1_700_000_000;
+        let still_a = MotionSample { ts: start, odometer_mi: None, latitude: Some(40.0), longitude: Some(-74.0) };
+        let still_b = MotionSample { ts: start + 50, odometer_mi: None, latitude: Some(40.0001), longitude: Some(-74.0) };
+        assert_eq!(classify_window(start, start + 60, &[still_a, still_b]), Some(Verdict::Parked));
+        let moved = MotionSample { ts: start + 50, odometer_mi: None, latitude: Some(40.01), longitude: Some(-74.0) };
+        assert_eq!(classify_window(start, start + 60, &[still_a, moved]), Some(Verdict::Driving));
+    }
+
+    #[test]
+    fn gearless_clips_follow_odometer_and_a_gap_stays_archived() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("RecentClips/2026-11-09")).unwrap();
+        for ts in ["10-00-00", "10-01-00", "10-02-00"] {
+            std::fs::write(dir.path().join(format!("{}-front.mp4", rec(ts))), mp4(None)).unwrap();
+        }
+        let db_path = dir.path().join("drive-data.db");
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch("CREATE TABLE telemetry_samples (ts INTEGER PRIMARY KEY, odometer_mi REAL, latitude REAL, longitude REAL);").unwrap();
+        let parked = rec("10-00-00");
+        let driving = rec("10-01-00");
+        let (p0, p1) = crate::aggregate_telemetry::window_for_route_file(&parked).unwrap();
+        let (d0, d1) = crate::aggregate_telemetry::window_for_route_file(&driving).unwrap();
+        for (ts, odo) in [(p0, 10.0), (p1 - 5, 10.0), (d0, 10.0), (d1 - 5, 10.4)] {
+            conn.execute("INSERT INTO telemetry_samples (ts, odometer_mi) VALUES (?1, ?2)", rusqlite::params![ts, odo]).unwrap();
+        }
+        let list = cams("10-00-00") + &cams("10-01-00") + &cams("10-02-00");
+        let (input, output, remember) = (dir.path().join("in"), dir.path().join("out"), dir.path().join("checked"));
+        std::fs::write(&input, &list).unwrap();
+        let summary = filter_file_with(dir.path(), &input, &output, &remember, Some(&db_path)).unwrap();
+        let kept = std::fs::read_to_string(&output).unwrap();
+        assert!(!kept.contains("10-00-00"), "flat odometer is parked and skipped: {kept}");
+        assert!(kept.contains("10-01-00"), "moving odometer is archived");
+        assert!(kept.contains("10-02-00"), "a minute with no telemetry is still archived");
+        assert!(summary.contains("1 driving, 1 parked, 1 without Tesla data"), "{summary}");
+        let known = read_known(&remember);
+        assert!(!known.has_data, "telemetry must not count as in-clip gear");
+        let cache = std::fs::read_to_string(&remember).unwrap();
+        assert!(cache.contains("parked-telemetry"), "{cache}");
+        assert!(cache.contains("driving-telemetry"), "{cache}");
+        assert!(!cache.contains("# tesla-data-seen"));
+    }
+
+    #[test]
+    fn a_cached_nodata_clip_is_reclassified_when_telemetry_covers_it() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("RecentClips/2026-11-09")).unwrap();
+        for ts in ["10-00-00", "10-01-00"] {
+            std::fs::write(dir.path().join(format!("{}-front.mp4", rec(ts))), mp4(None)).unwrap();
+        }
+        let db_path = dir.path().join("drive-data.db");
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch("CREATE TABLE telemetry_samples (ts INTEGER PRIMARY KEY, odometer_mi REAL, latitude REAL, longitude REAL);").unwrap();
+        let parked = rec("10-00-00");
+        let (start, end) = crate::aggregate_telemetry::window_for_route_file(&parked).unwrap();
+        for (ts, odo) in [(start, 10.0_f64), (end - 5, 10.0)] {
+            conn.execute("INSERT INTO telemetry_samples (ts, odometer_mi) VALUES (?1, ?2)", rusqlite::params![ts, odo]).unwrap();
+        }
+        let (input, output, remember) = (dir.path().join("in"), dir.path().join("out"), dir.path().join("checked"));
+        std::fs::write(&remember, format!("{parked} nodata\n")).unwrap();
+        std::fs::write(&input, format!("{}{}", cams("10-00-00"), cams("10-01-00"))).unwrap();
+        filter_file_with(dir.path(), &input, &output, &remember, Some(&db_path)).unwrap();
+        let kept = std::fs::read_to_string(&output).unwrap();
+        assert!(!kept.contains("10-00-00"), "cached nodata is parked once telemetry covers it: {kept}");
+        assert!(kept.contains("10-01-00"), "a later minute with no telemetry is still archived");
+        let cache = std::fs::read_to_string(&remember).unwrap();
+        assert!(cache.contains("parked-telemetry"), "{cache}");
     }
 }

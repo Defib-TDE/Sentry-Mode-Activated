@@ -27,7 +27,27 @@ const SCRUB_CHECK_MS = 50
 // A load that has not finished by now no longer holds up the next one.
 const SCRUB_PATIENCE_MS = 1500
 
-const iconButton = "rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-slate-100"
+const iconButton = "min-h-11 min-w-11 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-slate-100"
+
+function hourMarks(stamps: string[], durations: number[]) {
+  const hours: { label: string; index: number; global: number; next: number | null }[] = []
+  let global = 0
+  let prev = ""
+  stamps.forEach((stamp, index) => {
+    const key = stamp.slice(11, 13)
+    if (key && key !== prev) {
+      const hour = Number(key)
+      const label = Number.isFinite(hour)
+        ? hour === 0 ? "12 AM" : hour < 12 ? `${hour} AM` : hour === 12 ? "12 PM" : `${hour - 12} PM`
+        : key
+      hours.push({ label, index, global, next: null })
+      prev = key
+    }
+    global += durations[index] ?? 60
+  })
+  for (let i = 0; i < hours.length - 1; i++) hours[i].next = hours[i + 1].index
+  return hours
+}
 
 // Elapsed and total time. Only this redraws as the seconds pass. While the
 // timeline is dragged it shows the place under the pointer instead.
@@ -185,6 +205,7 @@ interface ControlBarProps {
   eventTitle: string
   onJumpToEvent: () => void
   onDownload?: () => void
+  onDownloadHour?: () => void
   fullscreen: boolean
   onFullscreen: () => void
 }
@@ -192,7 +213,7 @@ interface ControlBarProps {
 // One slim row of controls, like Sentry Studio's. On a narrow player the
 // timeline and the clip time take a line each above the buttons.
 export default function ControlBar({
-  player, stamp, stamps, cameraCount, eventGlobal, eventTitle, onJumpToEvent, onDownload, fullscreen, onFullscreen,
+  player, stamp, stamps, cameraCount, eventGlobal, eventTitle, onJumpToEvent, onDownload, onDownloadHour, fullscreen, onFullscreen,
 }: ControlBarProps) {
   const { clock, before, total, durations, playing, speed } = player
   const allCameras = player.active.size >= cameraCount
@@ -216,8 +237,30 @@ export default function ControlBar({
     />
   )
 
+  const hours = hourMarks(stamps, durations)
+  const hourRow = hours.length > 1 ? (
+    <div className="mb-1 flex gap-1 overflow-x-auto" role="tablist" aria-label="Hours">
+      {hours.map((hour) => {
+        const current = player.segment >= hour.index && (hour.next == null || player.segment < hour.next)
+        return (
+          <button
+            key={hour.index}
+            type="button"
+            role="tab"
+            aria-selected={current}
+            onClick={() => player.seekToGlobal(hour.global)}
+            className={cn("min-h-11 shrink-0 rounded-full px-3 text-xs font-medium", current ? "bg-blue-500/20 text-blue-300" : "text-slate-400 hover:bg-white/10")}
+          >
+            {hour.label}
+          </button>
+        )
+      })}
+    </div>
+  ) : null
+
   return (
     <div className="glass-card @container shrink-0 px-2 py-1">
+      {hourRow}
       {seekBar("@3xl:hidden")}
       <ClipClock clock={clock} stamp={stamp} scrub={scrubMoment} className="mb-1 @3xl:hidden" />
 
@@ -290,8 +333,13 @@ export default function ControlBar({
         )}
 
         {onDownload && (
-          <button onClick={onDownload} className={iconButton} title="Download this clip's folder" aria-label="Download this clip's folder">
+          <button onClick={onDownload} className={iconButton} title={onDownloadHour ? "Download this minute, all cameras" : "Download this clip's folder"} aria-label={onDownloadHour ? "Download this minute" : "Download this clip's folder"}>
             <DownloadIcon className="h-4 w-4" />
+          </button>
+        )}
+        {onDownloadHour && (
+          <button onClick={onDownloadHour} className={cn(iconButton, "text-[11px] font-medium")} title="Download this hour, all cameras" aria-label="Download this hour">
+            1h
           </button>
         )}
 

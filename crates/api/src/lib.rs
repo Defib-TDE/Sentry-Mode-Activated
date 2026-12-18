@@ -1,4 +1,7 @@
 pub mod auth;
+pub mod energy;
+pub mod pi_extras;
+pub mod power_health;
 pub mod ai_local_actions;
 pub mod ble;
 pub mod degraded;
@@ -49,6 +52,9 @@ pub mod snapshots;
 pub mod keep_accessory;
 pub mod charging;
 pub mod climate;
+pub mod car_controls;
+pub mod fleet_bridge;
+pub mod wifi_manage;
 pub mod storage_repair;
 pub mod profile;
 pub mod wifi_firmware;

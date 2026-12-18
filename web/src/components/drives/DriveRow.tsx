@@ -54,7 +54,7 @@ export function DriveRow({
         }
       }}
       className={cn(
-        "group relative flex cursor-pointer items-stretch gap-4 rounded-2xl border bg-white/[0.025] p-4 transition-all",
+        "group relative flex cursor-pointer flex-col items-stretch gap-3 rounded-2xl border bg-white/[0.025] p-4 transition-all sm:flex-row sm:gap-4",
         selected
           ? "border-emerald-400/40 bg-emerald-400/[0.05]"
           : "border-white/[0.06] hover:border-emerald-400/30 hover:bg-white/[0.04]",
@@ -100,7 +100,7 @@ export function DriveRow({
         />
       </div>
 
-      <div className="flex flex-col items-end justify-between gap-2">
+      <div className="flex w-full flex-col items-start justify-between gap-2 sm:w-auto sm:items-end">
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           <Chip>
             <SpeedIcon className="h-3.5 w-3.5" />

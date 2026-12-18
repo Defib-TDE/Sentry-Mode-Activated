@@ -1,236 +1,75 @@
-import { NavLink } from "react-router-dom"
-import {
-  BrushIcon,
-  CardiologyIcon,
-  ChargerIcon,
-  CloseIcon,
-  DashboardIcon,
-  FolderOpenIcon,
-  GroupIcon,
-  LocationOnIcon,
-  LogoutIcon,
-  NotificationsActiveIcon,
-  PhotoCameraIcon,
-  ReceiptLongIcon,
-  SettingsIcon,
-  ShieldIcon,
-  ShieldPersonIcon,
-  SmartToyIcon,
-  Terminal2Icon,
-  TimerIcon,
-  VideocamIcon,
-  VolumeUpIcon,
-  WifiIcon,
-} from "@/components/icons"
+import { useEffect, useState } from "react"
+import { NavLink, useLocation } from "react-router-dom"
+import { BoltIcon, DashboardIcon, FolderOpenIcon, LocationOnIcon, MenuIcon, VideocamIcon } from "@/components/icons"
 import { cn } from "@/lib/utils"
-import { VersionLabel } from "./DeveloperBuild"
-import { BrandHolidayHat, HolidayLights, SidebarDrift } from "./Holiday"
-import { useAwayMode } from "@/hooks/useAwayMode"
-import { useKeepAwake } from "@/hooks/useKeepAwake"
-import { useUpdateAvailable } from "@/hooks/useUpdateAvailable"
-import { useConnectionStatus } from "@/hooks/useConnectionStatus"
-import { useAuth } from "@/hooks/useAuth"
-import { useCommunityPrefs } from "@/hooks/useCommunityPrefs"
+import { useEnergyEnabled } from "@/hooks/useEnergyEnabled"
+import { libraryActive, moreActive, pathUnder, tripsActive } from "@/lib/shellPaths"
+import More from "@/pages/More"
 
-interface MobileNavProps {
-  open: boolean
-  onClose: () => void
-}
-
-const baseNavItems = [
-  { to: "/", icon: DashboardIcon, label: "Dashboard" },
-  { to: "/viewer", icon: VideocamIcon, label: "Viewer" },
-  { to: "/files", icon: FolderOpenIcon, label: "Files" },
-  { to: "/snapshots", icon: PhotoCameraIcon, label: "Snapshots" },
-  { to: "/logs", icon: ReceiptLongIcon, label: "Logs" },
-  { to: "/drives", icon: LocationOnIcon, label: "Drives" },
-  { to: "/community", icon: GroupIcon, label: "Community" },
-  { to: "/notifications", icon: NotificationsActiveIcon, label: "Notifications" },
-  { to: "/settings", icon: SettingsIcon, label: "Settings" },
-]
-
-function buildNavItems(
-  mode: ReturnType<typeof useCommunityPrefs>["mode"],
-) {
-  const items = baseNavItems.flatMap((item) =>
-    item.to === "/drives"
-      ? [
-          item,
-          { to: "/charging", icon: ChargerIcon, label: "Charging" },
-          { to: "/safety", icon: ShieldPersonIcon, label: "Safety Score" },
-        ]
-      : [item],
-  )
-  return items
-    .filter((item) => item.to !== "/community" || mode !== "none")
-    .map((item) => {
-      if (item.to !== "/community") return item
-      if (mode === "wraps-only") return { ...item, icon: BrushIcon, label: "Wraps" }
-      if (mode === "chimes-only") return { ...item, icon: VolumeUpIcon, label: "Lock Chimes" }
-      return item
-    })
-}
-
-export function MobileNav({ open, onClose }: MobileNavProps) {
-  const { status: awayModeStatus } = useAwayMode()
-  const { status } = useKeepAwake()
-  const isAwake = status.state === "active" || status.state === "pending"
-  const { available: updateAvailable } = useUpdateAvailable()
-  const { state: connState } = useConnectionStatus()
-  const { authRequired, logout } = useAuth()
-  const { mode: communityMode } = useCommunityPrefs()
-  const navItems = buildNavItems(communityMode)
-
-  if (!open) return null
-
+/** Phone navigation: five tabs along the bottom. More opens the rest. */
+export function MobileNav() {
+  const energy = useEnergyEnabled()
+  const { pathname } = useLocation()
+  const [moreOpen, setMoreOpen] = useState(false)
+  useEffect(() => { setMoreOpen(false) }, [pathname])
+  const tabs = [
+    { to: "/", label: "Dashboard", icon: DashboardIcon, on: pathname === "/" },
+    { to: "/viewer", label: "Viewer", icon: VideocamIcon, on: pathUnder(pathname, "/viewer") },
+    energy
+      ? { to: "/energy", label: "Energy", icon: BoltIcon, on: pathUnder(pathname, "/energy") }
+      : { to: "/files", label: "Library", icon: FolderOpenIcon, on: libraryActive(pathname) },
+    { to: "/drives", label: "Trips", icon: LocationOnIcon, on: tripsActive(pathname) },
+  ]
+  const moreOn = moreActive(pathname) || moreOpen
   return (
     <>
-      <div
-        className="fixed inset-0 z-[600] bg-black/60"
-        onClick={onClose}
-      />
-
-      <div className="glass-sidebar nav-drawer fixed left-0 top-0 z-[700] flex h-full w-64 flex-col overflow-y-auto">
-        <div className="relative flex min-h-16 items-center justify-between px-4 py-3">
-          <HolidayLights />
-          <div className="flex items-center gap-3">
-            <div className="holiday-brand-tile relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/20">
-              <ShieldIcon className="h-5 w-5 text-blue-400" />
-              <BrandHolidayHat />
-            </div>
-            <div>
-              <span className="text-lg font-semibold tracking-tight text-slate-100" style={{ fontFamily: '"Inter", -apple-system, system-ui, sans-serif' }}>
-                Sentry USB
-              </span>
-              <VersionLabel />
-            </div>
+      {moreOpen && (
+        <div className="fixed inset-0 z-[650] md:hidden">
+          <button type="button" aria-label="Close more" className="absolute inset-0 bg-black/50" onClick={() => setMoreOpen(false)} />
+          <div className="absolute inset-x-0 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] max-h-[70dvh] overflow-y-auto rounded-t-3xl border border-white/10 bg-slate-950/95 p-4 shadow-2xl backdrop-blur-xl">
+            <More />
           </div>
-          <button
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-white/5 hover:text-slate-300"
-          >
-            <CloseIcon className="h-5 w-5" />
-          </button>
         </div>
-
-        <nav className="flex-1 space-y-1 px-2 py-4">
-          {navItems.map((item) => {
-            const showBadge = updateAvailable && item.to === "/settings"
-            return (
+      )}
+      <nav
+        aria-label="Primary"
+        className="phone-tabbar fixed inset-x-0 bottom-0 z-[700] border-t border-white/10 px-1 md:hidden"
+        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+      >
+        <ul className="grid grid-cols-5">
+          {tabs.map((tab) => (
+            <li key={tab.to}>
               <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.to === "/"}
-                onClick={onClose}
-                className={({ isActive }) =>
-                  cn(
-                    "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
-                    isActive
-                      ? "bg-blue-500/15 text-blue-400"
-                      : "text-slate-400 hover:bg-white/5 hover:text-slate-200"
-                  )
-                }
+                to={tab.to}
+                end={tab.to === "/"}
+                onClick={() => setMoreOpen(false)}
+                className={cn(
+                  "flex min-h-11 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition active:scale-95",
+                  tab.on ? "text-slate-50" : "text-slate-500",
+                )}
               >
-                <span className="relative shrink-0">
-                  <item.icon className="h-5 w-5" />
-                  {showBadge && (
-                    <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-amber-400" />
-                  )}
-                </span>
-                <span className="flex flex-1 items-center justify-between">
-                  {item.label}
-                  {showBadge && (
-                    <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">
-                      Update
-                    </span>
-                  )}
-                </span>
+                <tab.icon className="h-5 w-5" />
+                {tab.label}
               </NavLink>
-            )
-          })}
-        </nav>
-
-        <NavLink
-          to="/terminal"
-          onClick={onClose}
-          className={({ isActive }) =>
-            cn(
-              "mx-2 mb-1 flex items-center gap-2 rounded-lg px-3 py-2 text-xs transition-colors",
-              isActive
-                ? "bg-blue-500/10 text-blue-400"
-                : "text-slate-600 hover:bg-white/5 hover:text-slate-400"
-            )
-          }
-        >
-          <Terminal2Icon className="h-3.5 w-3.5 shrink-0" />
-          <span>Terminal</span>
-        </NavLink>
-
-        <NavLink
-          to="/support"
-          onClick={onClose}
-          className={({ isActive }) =>
-            cn(
-              "mx-2 mb-1 flex items-center gap-2 rounded-lg px-3 py-2 text-xs transition-colors",
-              isActive
-                ? "bg-blue-500/10 text-blue-400"
-                : "text-slate-600 hover:bg-white/5 hover:text-slate-400"
-            )
-          }
-        >
-          <SmartToyIcon className="h-3.5 w-3.5 shrink-0" />
-          <span>AI Support &amp; Help</span>
-        </NavLink>
-
-        <div className={cn(
-          "mx-2 mb-1 flex items-center gap-2 rounded-lg px-3 py-2 text-xs",
-          connState === "connected" ? "text-emerald-400" : connState === "reconnecting" ? "text-amber-400" : "text-red-400"
-        )}>
-          <span className={cn(
-            "h-2 w-2 shrink-0 rounded-full",
-            connState === "connected" ? "bg-emerald-400" : connState === "reconnecting" ? "bg-amber-400 animate-pulse" : "bg-red-400"
-          )} />
-          <span className="opacity-70">
-            {connState === "connected" ? "Connected" : connState === "reconnecting" ? "Reconnecting" : "Offline"}
-          </span>
-        </div>
-
-        {awayModeStatus.state === "active" && (
-          <div className="mx-2 mb-1 flex items-center gap-2 rounded-lg px-3 py-2 text-xs text-blue-400">
-            <WifiIcon className="h-3.5 w-3.5 animate-pulse" />
-            <span className="opacity-70">Away Mode</span>
-          </div>
-        )}
-
-        {isAwake && (
-          <div className={cn(
-            "mx-2 mb-2 flex items-center gap-2 rounded-lg px-3 py-2 text-xs",
-            status.state === "active"
-              ? "text-rose-400"
-              : "text-amber-400"
-          )}>
-            {status.state === "active" ? (
-              <CardiologyIcon className="h-3.5 w-3.5 animate-pulse" />
-            ) : (
-              <TimerIcon className="h-3.5 w-3.5 animate-pulse" />
-            )}
-            <span className="opacity-70">
-              {status.state === "active" ? "Keeping awake" : "Waiting for archive..."}
-            </span>
-          </div>
-        )}
-
-        {authRequired && (
-          <button
-            onClick={() => { logout(); onClose() }}
-            className="mx-2 mb-4 flex items-center gap-2 rounded-lg px-3 py-2 text-xs text-slate-600 transition-colors hover:bg-white/5 hover:text-slate-400"
-          >
-            <LogoutIcon className="h-3.5 w-3.5" />
-            <span>Logout</span>
-          </button>
-        )}
-        <SidebarDrift />
-      </div>
+            </li>
+          ))}
+          <li>
+            <button
+              type="button"
+              aria-expanded={moreOpen}
+              aria-label="More"
+              onClick={() => setMoreOpen((open) => !open)}
+              className={cn(
+                "flex min-h-11 w-full flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition active:scale-95",
+                moreOn ? "text-slate-50" : "text-slate-500",
+              )}
+            >
+              <MenuIcon className="h-5 w-5" />
+              More
+            </button>
+          </li>
+        </ul>
+      </nav>
     </>
   )
 }

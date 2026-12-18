@@ -623,7 +623,7 @@ export default function Logs() {
         <pre
           ref={preRef}
           onScroll={handleScroll}
-          className="flex h-full flex-col-reverse overflow-auto p-4 font-mono text-xs leading-relaxed text-slate-300"
+          className="flex h-full flex-col-reverse overflow-auto whitespace-pre-wrap break-words p-4 font-mono text-xs leading-relaxed text-slate-300"
         >
           <div>
             {loading && !content ? (

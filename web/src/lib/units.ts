@@ -16,7 +16,7 @@ export type UnitState = {
 let state: UnitState = {
   tempF: false,
   systemTempF: false,
-  km: true,
+  km: false,
   pressureBar: true,
   tireBands: DEFAULT_TIRE_BANDS,
   loaded: false,
@@ -52,14 +52,15 @@ async function load() {
     const d = readActive(cfg.DRIVE_MAP_UNIT)
     const p = readActive(cfg.PRESSURE_UNIT)
     const bands = readActive(cfg[TIRE_BANDS_KEY])
-    // Temperature anchors any missing unit preferences.
+    // Temperature stays as configured. Distance is miles unless the
+    // distance setting, or a saved choice, says kilometres.
     const tempF = t != null ? t === "F" : state.tempF
-    const metric = !tempF
+    const metricTemp = !tempF
     set({
       tempF,
       systemTempF: s != null ? s === "F" : tempF,
-      km: d != null ? d === "km" : metric,
-      pressureBar: p != null ? p === "bar" : metric,
+      km: d != null ? d === "km" : false,
+      pressureBar: p != null ? p === "bar" : metricTemp,
       tireBands: parseTireBands(bands),
       loaded: true,
     })
@@ -72,13 +73,15 @@ async function load() {
 
 // Refetch on the first mount so out-of-band config edits are observed.
 function subscribe(cb: () => void): () => void {
-  const wasEmpty = listeners.size === 0
   listeners.add(cb)
-  if (wasEmpty) void load()
   return () => {
     listeners.delete(cb)
   }
 }
+
+// Start before the first render. The climate sheet must not paint Celsius
+// while the config says Fahrenheit and this read is still in flight.
+void load()
 
 /** The sentryusb.conf keys this store mirrors. */
 export const UNIT_KEYS: readonly string[] = ["TEMPERATURE_UNIT", "SYSTEM_TEMPERATURE_UNIT", "DRIVE_MAP_UNIT", "PRESSURE_UNIT", TIRE_BANDS_KEY]

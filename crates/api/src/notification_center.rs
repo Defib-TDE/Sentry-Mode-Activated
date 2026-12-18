@@ -110,6 +110,9 @@ pub struct NotificationSettings {
     /// Boot-time storage auto repair events (success/failure/needs-manual).
     #[serde(default = "default_true")]
     pub storage_repair: bool,
+    /// Lock, door, tire, charge, and parked-drain alerts. Off unless chosen.
+    #[serde(default)]
+    pub vehicle_alerts: bool,
 }
 
 fn default_true() -> bool {
@@ -130,6 +133,7 @@ impl Default for NotificationSettings {
             music_sync: true,
             keep_accessory: true,
             storage_repair: true,
+            vehicle_alerts: false,
         }
     }
 }
@@ -156,6 +160,7 @@ fn load_settings() -> NotificationSettings {
         music_sync: bool_pref(&prefs, "notify_music_sync", true),
         keep_accessory: bool_pref(&prefs, "notify_keep_accessory", true),
         storage_repair: bool_pref(&prefs, "notify_storage_repair", true),
+        vehicle_alerts: bool_pref(&prefs, "notify_vehicle_alerts", false),
     }
 }
 
@@ -177,6 +182,7 @@ fn save_settings(store:&sentryusb_drives::DriveStore,s:&NotificationSettings)->a
     put(prefs, "notify_music_sync", s.music_sync);
     put(prefs, "notify_keep_accessory", s.keep_accessory);
     put(prefs, "notify_storage_repair", s.storage_repair);
+    put(prefs, "notify_vehicle_alerts", s.vehicle_alerts);
     Ok(true)
     })
 }
@@ -337,6 +343,7 @@ pub(crate) fn is_type_enabled(notification_type: Option<&str>) -> bool {
         "music_sync" => s.music_sync,
         "keep_accessory" => s.keep_accessory,
         "storage_repair" => s.storage_repair,
+        "vehicle" => s.vehicle_alerts,
         _ => true,
     }
 }

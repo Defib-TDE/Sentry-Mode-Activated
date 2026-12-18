@@ -175,6 +175,10 @@ pub(crate) async fn start_install(
                     "output": msg
                 }));
 
+                // Synced before the restart sleeps. The process that is about
+                // to reboot is this one, so the line has to be on disk now.
+                crate::power_health::record_reboot_request("update-install");
+
                 // Allow each WebSocket status to reach the client before rebooting.
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 hub.broadcast("update_status", serde_json::json!({
@@ -223,20 +227,65 @@ async fn system_stopping() -> bool {
         Ok(Ok(out)) if String::from_utf8_lossy(&out.stdout).trim() == "stopping")
 }
 
-/// Default OTA source.
-const DEFAULT_UPDATE_OWNER: &str = "Sentry-Six";
-const DEFAULT_UPDATE_REPO_NAME: &str = "Sentry-USB-Rusty";
+/// This fork publishes its own releases. An unset `REPO`, or one left over
+/// from an upstream install, stays here so an update does not replace this
+/// build with Sentry-Six/Sentry-USB-Rusty. `REPO=owner/name` selects another
+/// repository. `REPO=owner` uses that owner and this fork's repository name.
+const FORK_UPDATE_REPO: &str = "Defib-TDE/Sentry-Mode-Activated";
+const FORK_REPO_NAME: &str = "Sentry-Mode-Activated";
+const UPSTREAM_UPDATE_REPO: &str = "Sentry-Six/Sentry-USB-Rusty";
 
-/// Resolves the configured owner while keeping the release repository name fixed.
 pub(crate) fn update_repo() -> String {
     let path = sentryusb_config::find_config_path();
     let (active, _commented) = sentryusb_config::parse_file(path).unwrap_or_default();
-    let owner = active
-        .get("REPO")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_UPDATE_OWNER);
-    format!("{}/{}", owner, DEFAULT_UPDATE_REPO_NAME)
+    resolve_update_repo(active.get("REPO").map(String::as_str))
+}
+
+pub(crate) fn resolve_update_repo(configured: Option<&str>) -> String {
+    let value = configured.map(str::trim).filter(|s| !s.is_empty());
+    let repo = match value {
+        Some(repo) if repo == "Sentry-Six" || repo == UPSTREAM_UPDATE_REPO => FORK_UPDATE_REPO.to_string(),
+        Some(repo) if split_repo(repo).is_some() => {
+            let (owner, name) = split_repo(repo).unwrap();
+            format!("{owner}/{name}")
+        }
+        Some(owner) if valid_github_token(owner) => format!("{owner}/{FORK_REPO_NAME}"),
+        _ => FORK_UPDATE_REPO.to_string(),
+    };
+    if repo == UPSTREAM_UPDATE_REPO { FORK_UPDATE_REPO.to_string() } else { repo }
+}
+
+fn split_repo(value: &str) -> Option<(&str, &str)> {
+    let (owner, name) = value.split_once('/')?;
+    if value.matches('/').count() == 1 && valid_github_token(owner) && valid_github_token(name) {
+        Some((owner, name))
+    } else {
+        None
+    }
+}
+
+fn valid_github_token(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 100
+        && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+        && !value.starts_with('.')
+        && !value.ends_with('.')
+}
+
+#[cfg(test)]
+mod update_repo_tests {
+    use super::resolve_update_repo;
+
+    #[test]
+    fn updates_stay_on_this_fork() {
+        assert_eq!(resolve_update_repo(None), "Defib-TDE/Sentry-Mode-Activated");
+        assert_eq!(resolve_update_repo(Some("")), "Defib-TDE/Sentry-Mode-Activated");
+        assert_eq!(resolve_update_repo(Some("Sentry-Six")), "Defib-TDE/Sentry-Mode-Activated");
+        assert_eq!(resolve_update_repo(Some("Sentry-Six/Sentry-USB-Rusty")), "Defib-TDE/Sentry-Mode-Activated");
+        assert_eq!(resolve_update_repo(Some("Defib-TDE")), "Defib-TDE/Sentry-Mode-Activated");
+        assert_eq!(resolve_update_repo(Some("someone/other-repo")), "someone/other-repo");
+        assert_eq!(resolve_update_repo(Some("not a repo")), "Defib-TDE/Sentry-Mode-Activated");
+    }
 }
 
 /// Detects the release suffix selected by the boot picker or equivalent live

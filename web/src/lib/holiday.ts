@@ -14,13 +14,13 @@ export function inHolidayWindow(date: Date): boolean {
   return date.getMonth() === 11 || (date.getMonth() === 0 && date.getDate() === 1)
 }
 
-/** On unless switched off. */
+/** Off unless the owner turns it on in Display. */
 export function holidayPrefOn(value: unknown): boolean {
-  return value !== "disabled" && value !== false && value !== "false"
+  return value === "enabled" || value === true || value === "true"
 }
 
 // One read of the preference, shared by every part of the theme.
-let prefOn = true
+let prefOn = false
 let started = false
 const listeners = new Set<() => void>()
 

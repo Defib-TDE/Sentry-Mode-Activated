@@ -161,8 +161,8 @@ export default function UpdatesArea() {
 
       <AdvancedGroup>
         <SettingRow settingKey="REPO" label="Update source"
-          hint="Forks must keep the original repo name (Sentry-USB-Rusty) and use semver-compatible release tags (e.g. v1.2.3).">
-          <CommitInput aria-label="Update source" placeholder="Sentry-Six" value={repo.value} disabled={!repo.ready} onCommit={repo.set} />
+          hint="Leave blank for Defib-TDE/Sentry-Mode-Activated. A full owner/name selects another repo. Sentry-Six still resolves to this fork, so an old config is not replaced by upstream.">
+          <CommitInput aria-label="Update source" placeholder="Defib-TDE/Sentry-Mode-Activated" value={repo.value} disabled={!repo.ready} onCommit={repo.set} />
         </SettingRow>
       </AdvancedGroup>
 

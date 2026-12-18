@@ -1,0 +1,65 @@
+#!/bin/bash
+# Clean release of /backingfiles before shutdown (fork extra; opt-in via CLEAN_SHUTDOWN_ENABLED).
+# Invoked as ExecStop of sentryusb-clean-release.service. Never fails the shutdown.
+LOG=/mutable/shutdown-trace.log
+log() { echo "[clean-release] $*"; mountpoint -q /mutable && echo "$(date -Is) [clean-release] $*" >> "$LOG" 2>/dev/null; return 0; }
+case "$1" in
+  stop) ;;
+  *) exit 0 ;;
+esac
+if ! mountpoint -q /backingfiles; then log "/backingfiles not mounted, nothing to do"; exit 0; fi
+log "begin (uptime $(cut -d' ' -f1 /proc/uptime)s)"
+
+# 1. Release the USB gadget (it holds cam/lightshow/boombox images open directly)
+if [ -d /sys/kernel/config/usb_gadget/sentryusb ]; then
+  log "gadget present: UDC=$(cat /sys/kernel/config/usb_gadget/sentryusb/UDC 2>/dev/null) - releasing"
+  timeout 20 /root/bin/disable_gadget.sh >/dev/null 2>&1 || log "disable_gadget.sh rc=$?"
+  if [ -d /sys/kernel/config/usb_gadget/sentryusb ]; then
+    log "gadget dir still there; clearing UDC directly"
+    echo > /sys/kernel/config/usb_gadget/sentryusb/UDC 2>/dev/null || true
+  fi
+else
+  log "no gadget configured"
+fi
+
+# loop devices backed by files on /backingfiles
+loops() { losetup -nO NAME,BACK-FILE 2>/dev/null | awk '$2 ~ "^/backingfiles/" {print $1}'; }
+# mount targets to release, deepest first: anything under /backingfiles, or backed by one of our loops
+targets() {
+  local l; l="$(loops)"
+  findmnt -rn -o TARGET,SOURCE 2>/dev/null | while read -r t s; do
+    t="$(printf '%b' "$t")"
+    [ "$t" = /backingfiles ] && continue
+    case "$t" in /backingfiles/*) echo "$t"; continue ;; esac
+    [ -n "$l" ] && printf '%s\n' "$l" | grep -qx -- "$s" && echo "$t"
+  done | awk '{ n=gsub("/","/"); print n "\t" $0 }' | sort -rn | cut -f2-
+}
+
+for pass in 1 2; do
+  list="$(targets)"
+  [ -z "$list" ] && break
+  while read -r t; do
+    [ -z "$t" ] && continue
+    if timeout 20 umount "$t" 2>/dev/null; then log "umount $t ok"; continue; fi
+    log "umount $t FAILED (busy?); holders:"
+    timeout 10 fuser -vm "$t" 2>&1 | sed 's/^/    /' >> "$LOG"
+    sleep 2
+    if timeout 20 umount "$t" 2>/dev/null; then log "umount $t ok on retry"; continue; fi
+    if [ "$pass" = 2 ]; then
+      log "LAZY unmount (last resort) $t"
+      timeout 20 umount -l "$t" 2>/dev/null || log "lazy umount $t failed"
+    fi
+  done <<< "$list"
+done
+
+sync
+# 3. Detach loops
+for d in $(loops); do
+  if timeout 10 losetup -d "$d" 2>/dev/null; then log "detached $d"; else log "detach $d failed"; fi
+done
+sync
+rem="$(loops | tr '\n' ' ')"; [ -n "$rem" ] && log "loops still attached: $rem"
+h="$(timeout 10 fuser -vm /backingfiles 2>&1 | grep -v 'kernel mount' | tail -n +2)"
+[ -n "$h" ] && { log "processes still holding /backingfiles:"; echo "$h" | sed 's/^/    /' >> "$LOG"; }
+log "done (uptime $(cut -d' ' -f1 /proc/uptime)s)"
+exit 0

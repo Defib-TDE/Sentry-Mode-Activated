@@ -150,7 +150,7 @@ pub async fn run_full_setup(emitter: SetupEmitter) -> Result<()> {
     // dwc2 USB gadget overlay — reboots if added.
     if configure_dwc2_overlay(&env, &emitter).await? {
         emitter.progress("Rebooting to apply dwc2 overlay change...");
-        reboot().await;
+        reboot_for("setup-dwc2").await;
         return Ok(());
     }
 
@@ -199,7 +199,7 @@ pub async fn run_full_setup(emitter: SetupEmitter) -> Result<()> {
     // cmdline.txt modules — reboots if changed.
     if fix_cmdline_modules(&env, &emitter).await? {
         emitter.progress("Rebooting to apply cmdline.txt change...");
-        reboot().await;
+        reboot_for("setup-cmdline").await;
         return Ok(());
     }
 
@@ -353,6 +353,7 @@ pub async fn run_full_setup(emitter: SetupEmitter) -> Result<()> {
     // flush the completion message.
     tokio::spawn(async {
         tokio::time::sleep(Duration::from_secs(5)).await;
+        sentryusb_shell::record_power_request("reboot", "setup-complete");
         let _ = sentryusb_shell::run("systemctl", &["reboot"]).await;
     });
 
@@ -370,7 +371,8 @@ fn am_root() -> bool {
     }
 }
 
-async fn reboot() {
+async fn reboot_for(initiator: &str) {
+    sentryusb_shell::record_power_request("reboot", initiator);
     // Don't go through logind — it may be broken on minimal images and
     // stall for 25s+ per dbus-activation timeout. Talk to systemd directly
     // and fall back to kernel reboot.
@@ -676,7 +678,7 @@ async fn check_root_shrink(env: &SetupEnv, emitter: &SetupEmitter) -> Result<boo
             if shrink_res.is_ok() && freed >= MIN_UNPARTITIONED {
                 let _ = std::fs::remove_file(RESIZE_ATTEMPTS_FILE);
                 emitter.progress("Root partition shrink complete, rebooting...");
-                reboot().await;
+                reboot_for("setup-root-shrink").await;
                 return Ok(true);
             }
 
@@ -735,7 +737,7 @@ async fn check_root_shrink(env: &SetupEnv, emitter: &SetupEmitter) -> Result<boo
                 let _ = std::fs::remove_file(RESIZE_ATTEMPTS_FILE);
             }
             emitter.progress("Root partition shrink complete, rebooting...");
-            reboot().await;
+            reboot_for("setup-root-shrink").await;
             return Ok(true);
         }
         emitter.progress("FATAL: Previous root shrink attempt failed. Delete /root/RESIZE_ATTEMPTED and try again, or reflash with Balena Etcher.");
@@ -842,7 +844,7 @@ async fn check_root_shrink(env: &SetupEnv, emitter: &SetupEmitter) -> Result<boo
     install_initramfs_resize_scripts(target_gb, &kernel_ver).await?;
 
     emitter.progress("Rebooting into initramfs to shrink root filesystem...");
-    reboot().await;
+    reboot_for("setup-initramfs-shrink").await;
     Ok(true)
 }
 

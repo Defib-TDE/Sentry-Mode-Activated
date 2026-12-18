@@ -1,0 +1,238 @@
+//! GET /api/energy — estimated driving, charging, and parked energy.
+//!
+//! Computed in-process from drive-data.db. A short cache keeps the UI's
+//! 60-second refresh off the telemetry table. The page is off until
+//! ENERGY_PAGE_ENABLED is true, so a Pi that never opens it does not
+//! scan the database.
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use axum::Json;
+use axum::extract::Query;
+use axum::http::StatusCode;
+use rusqlite::{Connection, OpenFlags};
+use serde_json::{Value, json};
+
+use sentryusb_drives::energy::{self, BleSight, Sample};
+
+const CACHE_SECS: u64 = 60;
+const BLE_LOG: &str = "/mutable/sentryusb-ble.log";
+const BLE_TAIL_BYTES: u64 = 8 * 1024 * 1024;
+
+struct Cache {
+    at: Instant,
+    body: Value,
+}
+
+static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+
+pub async fn get_energy(
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> (StatusCode, Json<Value>) {
+    let enabled = energy_enabled();
+    if q.contains_key("meta") || !enabled {
+        return (
+            StatusCode::OK,
+            Json(json!({"ok": true, "enabled": enabled})),
+        );
+    }
+    if let Some(hit) = cached() {
+        return (StatusCode::OK, Json(hit));
+    }
+    let body = match tokio::task::spawn_blocking(build).await {
+        Ok(body) => body,
+        Err(e) => {
+            json!({"ok": false, "enabled": true, "error": format!("energy task failed: {e}")})
+        }
+    };
+    if body.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+        if let Ok(mut guard) = CACHE.lock() {
+            *guard = Some(Cache {
+                at: Instant::now(),
+                body: body.clone(),
+            });
+        }
+    }
+    (StatusCode::OK, Json(body))
+}
+
+fn cached() -> Option<Value> {
+    let guard = CACHE.lock().ok()?;
+    let hit = guard.as_ref()?;
+    (hit.at.elapsed() < Duration::from_secs(CACHE_SECS)).then(|| hit.body.clone())
+}
+
+pub(crate) fn energy_enabled() -> bool {
+    let path = sentryusb_config::find_config_path();
+    let (active, _) = sentryusb_config::parse_file(path).unwrap_or_default();
+    flag_on(active.get("ENERGY_PAGE_ENABLED").map(String::as_str))
+}
+
+fn flag_on(value: Option<&str>) -> bool {
+    matches!(
+        value
+            .map(str::trim)
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref(),
+        Some("true" | "yes" | "1" | "on")
+    )
+}
+
+fn build() -> Value {
+    let path = std::path::Path::new(sentryusb_drives::db::DEFAULT_DATA_PATH);
+    if !path.is_file() {
+        return json!({"ok": false, "enabled": true, "error": "drive-data.db is not available yet"});
+    }
+    let conn = match Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
+        Ok(conn) => conn,
+        Err(e) => {
+            return json!({"ok": false, "enabled": true, "error": format!("could not read drive-data.db read-only: {e}")});
+        }
+    };
+    let _ = conn.busy_timeout(Duration::from_secs(8));
+    let _ = conn.pragma_update(None, "query_only", true);
+    let columns = match table_columns(&conn, "telemetry_samples") {
+        Ok(c) if !c.is_empty() => c,
+        Ok(_) => {
+            return json!({"ok": false, "enabled": true, "error": "table telemetry_samples not found (schema changed)"});
+        }
+        Err(e) => {
+            return json!({"ok": false, "enabled": true, "error": format!("could not read telemetry schema: {e}")});
+        }
+    };
+    const REQUIRED: &[&str] = &[
+        "ts",
+        "battery_pct",
+        "battery_range_mi",
+        "odometer_mi",
+        "charging_state",
+        "charge_energy_added_kwh",
+        "charger_power_kw",
+        "interior_temp_c",
+        "exterior_temp_c",
+        "hvac_on",
+    ];
+    let missing: Vec<_> = REQUIRED
+        .iter()
+        .filter(|c| !columns.iter().any(|have| have == *c))
+        .copied()
+        .collect();
+    if !missing.is_empty() {
+        return json!({"ok": false, "enabled": true, "error": format!("telemetry_samples is missing columns {missing:?} (schema changed)")});
+    }
+    let schema_version = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'schema_version'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .ok();
+    let samples = match load_samples(&conn, &columns) {
+        Ok(s) => s,
+        Err(e) => {
+            return json!({"ok": false, "enabled": true, "error": format!("could not read telemetry: {e}")});
+        }
+    };
+    let ble = read_ble_tail();
+    let now = chrono::Utc::now().timestamp();
+    match energy::compute(&samples, &ble, now, schema_version.as_deref()) {
+        Ok(v) => v,
+        Err(e) => json!({"ok": false, "enabled": true, "error": e, "generated_at": now}),
+    }
+}
+
+fn table_columns(conn: &Connection, table: &str) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    rows.collect()
+}
+
+fn load_samples(conn: &Connection, columns: &[String]) -> rusqlite::Result<Vec<Sample>> {
+    let col = |name: &str| -> String {
+        if columns.iter().any(|c| c == name) {
+            name.to_string()
+        } else {
+            "NULL".to_string()
+        }
+    };
+    let sql = format!(
+        "SELECT ts, battery_pct, battery_range_mi, odometer_mi, charging_state, \
+         charge_energy_added_kwh, charger_power_kw, interior_temp_c, exterior_temp_c, hvac_on, \
+         {fl}, {fr}, {rl}, {rr}, {loc} \
+         FROM telemetry_samples ORDER BY ts",
+        fl = col("tire_fl_psi"),
+        fr = col("tire_fr_psi"),
+        rl = col("tire_rl_psi"),
+        rr = col("tire_rr_psi"),
+        loc = col("location_name"),
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([], |row| {
+        Ok(Sample {
+            ts: row.get(0)?,
+            battery_pct: flex_f64(row, 1)?,
+            battery_range_mi: flex_f64(row, 2)?,
+            odometer_mi: flex_f64(row, 3)?,
+            charging_state: row.get(4)?,
+            charge_energy_added_kwh: flex_f64(row, 5)?,
+            charger_power_kw: flex_f64(row, 6)?,
+            interior_temp_c: flex_f64(row, 7)?,
+            exterior_temp_c: flex_f64(row, 8)?,
+            hvac_on: flex_i64(row, 9)?,
+            tire_fl_psi: flex_f64(row, 10)?,
+            tire_fr_psi: flex_f64(row, 11)?,
+            tire_rl_psi: flex_f64(row, 12)?,
+            tire_rr_psi: flex_f64(row, 13)?,
+            location_name: row.get(14)?,
+        })
+    })?;
+    rows.collect()
+}
+
+fn flex_f64(row: &rusqlite::Row<'_>, idx: usize) -> rusqlite::Result<Option<f64>> {
+    let value: Option<rusqlite::types::Value> = row.get(idx)?;
+    Ok(match value {
+        Some(rusqlite::types::Value::Real(n)) if n.is_finite() => Some(n),
+        Some(rusqlite::types::Value::Integer(n)) => Some(n as f64),
+        _ => None,
+    })
+}
+
+fn flex_i64(row: &rusqlite::Row<'_>, idx: usize) -> rusqlite::Result<Option<i64>> {
+    let value: Option<rusqlite::types::Value> = row.get(idx)?;
+    Ok(match value {
+        Some(rusqlite::types::Value::Integer(n)) => Some(n),
+        Some(rusqlite::types::Value::Real(n)) if n.is_finite() => Some(n as i64),
+        _ => None,
+    })
+}
+
+fn read_ble_tail() -> Vec<BleSight> {
+    let file = match std::fs::File::open(BLE_LOG) {
+        Ok(f) => f,
+        Err(_) => return Vec::new(),
+    };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut reader = std::io::BufReader::new(file);
+    if len > BLE_TAIL_BYTES {
+        let _ = std::io::Seek::seek(&mut reader, std::io::SeekFrom::Start(len - BLE_TAIL_BYTES));
+    }
+    let mut text = String::new();
+    let _ = std::io::Read::read_to_string(&mut reader, &mut text);
+    text.lines().filter_map(energy::parse_ble_line).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_is_off_unless_the_setting_is_on() {
+        assert!(!flag_on(None));
+        assert!(!flag_on(Some("false")));
+        assert!(!flag_on(Some("")));
+        assert!(flag_on(Some("true")));
+        assert!(flag_on(Some("YES")));
+    }
+}
