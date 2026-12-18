@@ -11,7 +11,7 @@ export function Stat({ label, value, sub, tone = "ok" }: {
     <div className="glass-card px-4 py-3">
       <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500">{label}</div>
       <div className={cn(
-        "mt-1 text-2xl font-semibold tabular-nums",
+        "mt-1 text-[clamp(1.6rem,4vw,2.4rem)] font-semibold leading-none tracking-tight tabular-nums",
         tone === "bad" && "text-red-300",
         tone === "warn" && "text-amber-300",
         tone === "ok" && "text-slate-100",

@@ -10,10 +10,10 @@ import { highlightParts, searchRows } from "./search.ts"
 import { areaSummaries } from "./summaries.ts"
 
 test("the nine areas keep the page's order and names, and old tab links land in one of them", () => {
-  assert.deepEqual([...AREA_IDS], ["footage", "car", "network", "notifications", "integrations", "display", "updates", "security", "system"])
+  assert.deepEqual([...AREA_IDS], ["footage", "car", "display", "updates", "notifications", "network", "integrations", "security", "system"])
   assert.deepEqual(AREA_IDS.map((id) => AREA_NAMES[id]), [
-    "Footage & Archive", "Car", "Network & Remote Access", "Notifications", "Integrations", "Display & Units",
-    "Updates", "Security & Privacy", "System & Maintenance",
+    "Footage & Archive", "Car", "Display & Units", "Updates", "Notifications",
+    "Network & Remote Access", "Integrations", "Security & Privacy", "System & Maintenance",
   ])
   assert.equal(isAreaId("car"), true)
   assert.equal(isAreaId("Car"), false)

@@ -310,8 +310,9 @@ Conflicts=nginx.service
 
 [Service]
 Type=simple
-ExecStartPre=-/bin/systemctl stop nginx
-ExecStartPre=-/bin/systemctl disable nginx
+# Stop nginx only when that unit exists. A missing unit must not
+# print "not loaded" / "does not exist" into the journal on every boot.
+ExecStartPre=/bin/sh -c 'if systemctl cat nginx.service >/dev/null 2>&1; then systemctl disable --now nginx.service; fi'
 # Re-pick the best per-CPU binary on every start so a hardware swap
 # (re-flashing the SD card into a different Pi) is handled automatically.
 ExecStartPre=/usr/local/bin/sentryusb-pick-binary

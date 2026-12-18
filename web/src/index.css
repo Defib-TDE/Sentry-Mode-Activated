@@ -53,6 +53,7 @@
   --color-slate-200: #d4d9e3;
   --color-slate-100: #e6e9ef;
   --color-slate-50: #f0f2f5;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
 }
 
 /* ── Liquid Glass — the app's surface look ──────────────────────────
@@ -304,9 +305,57 @@ html[data-holiday] ::-webkit-scrollbar-thumb:hover { background: rgb(185 28 28 /
 
 /* Headings use Inter (matching SentryCloud) */
 h1, h2, h3, h4, h5, h6 {
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   font-weight: 600;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
+}
+
+body {
+  font-family: var(--font-sans);
+  text-rendering: optimizeLegibility;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --color-slate-950: #f3f5f8;
+  --color-slate-900: #ffffff;
+  --color-slate-800: #e6ebf2;
+  --color-slate-700: #d5dce6;
+  --color-slate-600: #5c6778;
+  --color-slate-500: #4d5868;
+  --color-slate-400: #3c4656;
+  --color-slate-300: #2a3342;
+  --color-slate-200: #1b2430;
+  --color-slate-100: #12181f;
+  --color-slate-50: #0c1116;
+}
+html[data-theme="light"] body,
+html[data-theme="light"][data-style="liquid"] body {
+  background:
+    radial-gradient(900px 420px at 78% -8%, color-mix(in srgb, var(--color-accent) 18%, transparent), transparent 70%),
+    #f3f5f8;
+  color: #12181f;
+}
+html[data-theme="light"] .glass-card,
+html[data-theme="light"][data-style="liquid"] .glass-card {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(18, 24, 31, 0.08);
+  box-shadow: 0 12px 32px rgba(18, 24, 31, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  color: #12181f;
+}
+html[data-theme="light"] .glass-sidebar,
+html[data-theme="light"][data-style="liquid"] .glass-sidebar {
+  background: rgba(255, 255, 255, 0.82);
+  border-right-color: rgba(18, 24, 31, 0.08);
 }
 
 /* Mono elements */

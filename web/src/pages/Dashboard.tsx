@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import {
   AirIcon,
@@ -42,6 +42,8 @@ import { Pill, LiveDot } from "@/components/ui/Pill"
 import type { Halo } from "@/components/ui/StatusTile"
 import type { TireHistoryResponse } from "@/components/dashboard/TirePressureCard"
 import type { BleHealth } from "@/lib/bleHealth"
+
+const HealthPanel = lazy(() => import("./Health"))
 
 function getTempHalo(milliC: number): Halo {
   if (milliC <= 0) return "blue"
@@ -601,6 +603,18 @@ export default function Dashboard() {
           lockChimeName={activeChimeName}
         />
       )}
+
+      <details id="health" className="glass-card">
+        <summary className="min-h-11 cursor-pointer px-4 py-3">
+          <span className="text-sm font-semibold text-slate-100">System health</span>
+          <span className="mt-0.5 block text-xs font-normal text-slate-500">Power, the USB link, and the last shutdown.</span>
+        </summary>
+        <div className="border-t border-white/10 px-2 pb-3 pt-3">
+          <Suspense fallback={<p className="px-2 text-sm text-slate-500">Loading health…</p>}>
+            <HealthPanel />
+          </Suspense>
+        </div>
+      </details>
     </div>
   )
 }

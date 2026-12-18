@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react"
 import { Outlet, useLocation } from "react-router-dom"
-import { MenuIcon } from "@/components/icons"
+import { ThemeToggle } from "./ThemeToggle"
 import { Sidebar } from "./Sidebar"
 import { MobileNav } from "./MobileNav"
 import { ConnectionBanner } from "./ConnectionBanner"
@@ -27,8 +27,6 @@ export function AppShell() {
       return false
     }
   })
-  const [mobileNavOpen, setMobileNavOpen] = useState(false)
-
   // Respect Save-Data and slow connections when warming route modules.
   useEffect(() => {
     const conn = (navigator as Navigator & {
@@ -77,7 +75,7 @@ export function AppShell() {
             />
           </div>
 
-          <MobileNav open={mobileNavOpen} onClose={() => setMobileNavOpen(false)} />
+          <MobileNav />
 
           <HolidayTheme />
 
@@ -90,15 +88,10 @@ export function AppShell() {
               fullBleed && "flex flex-col"
             )}
           >
-            <div className="sticky top-0 z-[500] flex h-14 items-center gap-3 border-b border-white/5 bg-slate-950/80 px-4 backdrop-blur-md md:hidden">
+            <div className="sticky top-0 z-[500] flex min-h-11 items-center justify-between gap-3 border-b border-white/10 bg-slate-950/75 px-4 py-1 backdrop-blur-xl md:hidden" style={{ paddingTop: "max(0.25rem, env(safe-area-inset-top))" }}>
               <HolidayLights />
-              <button
-                onClick={() => setMobileNavOpen(true)}
-                className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-slate-200"
-              >
-                <MenuIcon className="h-5 w-5" />
-              </button>
-              <span className="text-sm font-semibold text-slate-100" style={{ fontFamily: '"Inter", -apple-system, system-ui, sans-serif' }}>Sentry USB</span>
+              <span className="text-sm font-semibold tracking-tight text-slate-50">Sentry USB</span>
+              <ThemeToggle compact />
             </div>
 
             {!fullBleed && (
@@ -110,7 +103,7 @@ export function AppShell() {
             {/* Bound card width on wide or zoomed-out viewports. The Viewer is
                 a video player, not a page of cards: it takes the whole window,
                 less whatever the connection banner needs while it is up. */}
-            <div className={cn("w-full", fullBleed ? "pb-safe mx-auto flex min-h-0 flex-1 flex-col p-2 md:p-3" : "pb-page max-w-[1280px] p-4 md:p-6")}>
+            <div className={cn("w-full @container", fullBleed ? "mx-auto flex min-h-0 flex-1 flex-col p-2 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:p-3 md:pb-3" : "max-w-[min(100%,1600px)] p-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:p-6 md:pb-8")}>
               <ConnectionBanner />
               <Outlet />
             </div>

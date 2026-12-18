@@ -1737,6 +1737,38 @@ apply_inode_reserve_cap() {
     [ "$failed" = "0" ]
 }
 
+# Older units run `systemctl stop nginx` and `systemctl disable nginx`
+# before the server starts. On a Pi that never installed nginx, systemd
+# records two journal lines every boot. Replace them with one check that
+# stays silent when the unit is absent.
+apply_quiet_absent_nginx() {
+    local unit=/etc/systemd/system/sentryusb.service
+    [ -f "$unit" ] || { log "nginx-quiet: no server unit — skipping"; return 0; }
+    if ! grep -q 'systemctl stop nginx\|systemctl disable nginx' "$unit"; then
+        log "nginx-quiet: already skips a missing nginx unit"
+        return 0
+    fi
+    [ -x /root/bin/remountfs_rw ] && /root/bin/remountfs_rw >/dev/null 2>&1 || true
+    local tmp
+    tmp=$(mktemp)
+    awk '
+        /systemctl stop nginx/ || /systemctl disable nginx/ { next }
+        { print }
+        /^\[Service\]/ && !done {
+            print "ExecStartPre=/bin/sh -c '\''if systemctl cat nginx.service >/dev/null 2>&1; then systemctl disable --now nginx.service; fi'\''"
+            done = 1
+        }
+    ' "$unit" > "$tmp" || { rm -f "$tmp"; err "nginx-quiet: could not rewrite $unit"; return 1; }
+    if ! grep -q 'systemctl cat nginx.service' "$tmp"; then
+        rm -f "$tmp"
+        err "nginx-quiet: replacement was not written"
+        return 1
+    fi
+    mv "$tmp" "$unit"
+    systemctl daemon-reload 2>/dev/null || true
+    log "nginx-quiet: startup no longer mentions a missing nginx unit"
+}
+
 apply_malloc_arena_cap() {
     local unit=/etc/systemd/system/sentryusb.service
     [ -f "$unit" ] || { log "malloc-arena: no server unit — skipping"; return 0; }
@@ -2273,6 +2305,7 @@ run_patch apply_rclone_watchdog_fix
 run_patch apply_mounted_archive_watchdog
 run_patch apply_snapshot_eviction_by_age
 run_patch apply_snapshot_slot_pick_hardening
+run_patch apply_quiet_absent_nginx
 run_patch apply_malloc_arena_cap
 run_patch apply_wifi_powersave_off
 run_patch apply_swap_off

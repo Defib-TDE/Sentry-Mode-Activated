@@ -1,29 +1,20 @@
-import { NavLink } from "react-router-dom"
+import { NavLink, useLocation } from "react-router-dom"
 import {
-  BrushIcon,
+  BoltIcon,
   CardiologyIcon,
-  ChargerIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   DashboardIcon,
   FolderOpenIcon,
-  GroupIcon,
   LocationOnIcon,
   LogoutIcon,
-  NotificationsActiveIcon,
-  PhotoCameraIcon,
+  MenuIcon,
   ReceiptLongIcon,
   SettingsIcon,
   ShieldIcon,
-  ShieldPersonIcon,
-  SmartToyIcon,
-  Terminal2Icon,
   TimerIcon,
   VideocamIcon,
-  VolumeUpIcon,
   WifiIcon,
-  BoltIcon,
-  VitalSignsIcon,
 } from "@/components/icons"
 import { cn } from "@/lib/utils"
 import { VersionLabel } from "./DeveloperBuild"
@@ -33,55 +24,13 @@ import { useKeepAwake } from "@/hooks/useKeepAwake"
 import { useUpdateAvailable } from "@/hooks/useUpdateAvailable"
 import { useConnectionStatus } from "@/hooks/useConnectionStatus"
 import { useAuth } from "@/hooks/useAuth"
-import { useCommunityPrefs } from "@/hooks/useCommunityPrefs"
 import { useEnergyEnabled } from "@/hooks/useEnergyEnabled"
+import { libraryActive, moreActive, pathUnder, tripsActive } from "@/lib/shellPaths"
+import { ThemeToggle } from "./ThemeToggle"
 
 interface SidebarProps {
   collapsed: boolean
   onToggle: () => void
-}
-
-const baseNavItems = [
-  { to: "/", icon: DashboardIcon, label: "Dashboard" },
-  { to: "/viewer", icon: VideocamIcon, label: "Viewer" },
-  { to: "/files", icon: FolderOpenIcon, label: "Files" },
-  { to: "/snapshots", icon: PhotoCameraIcon, label: "Snapshots" },
-  { to: "/logs", icon: ReceiptLongIcon, label: "Logs" },
-  { to: "/drives", icon: LocationOnIcon, label: "Drives" },
-  { to: "/community", icon: GroupIcon, label: "Community" },
-  { to: "/notifications", icon: NotificationsActiveIcon, label: "Notifications" },
-  { to: "/settings", icon: SettingsIcon, label: "Settings" },
-]
-
-function buildNavItems(
-  mode: ReturnType<typeof useCommunityPrefs>["mode"],
-  energy: boolean,
-) {
-  const items = baseNavItems.flatMap((item) => {
-    if (item.to === "/drives") {
-      return [
-        item,
-        { to: "/charging", icon: ChargerIcon, label: "Charging" },
-        { to: "/safety", icon: ShieldPersonIcon, label: "Safety Score" },
-      ]
-    }
-    if (item.to === "/settings") {
-      return [
-        ...(energy ? [{ to: "/energy", icon: BoltIcon, label: "Energy" }] : []),
-        { to: "/health", icon: VitalSignsIcon, label: "Health" },
-        item,
-      ]
-    }
-    return [item]
-  })
-  return items
-    .filter((item) => item.to !== "/community" || mode !== "none")
-    .map((item) => {
-      if (item.to !== "/community") return item
-      if (mode === "wraps-only") return { ...item, icon: BrushIcon, label: "Wraps" }
-      if (mode === "chimes-only") return { ...item, icon: VolumeUpIcon, label: "Lock Chimes" }
-      return item
-    })
 }
 
 export function Sidebar({ collapsed, onToggle }: SidebarProps) {
@@ -91,9 +40,18 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const { available: updateAvailable } = useUpdateAvailable()
   const { state: connState } = useConnectionStatus()
   const { authRequired, logout } = useAuth()
-  const { mode: communityMode } = useCommunityPrefs()
   const energy = useEnergyEnabled()
-  const navItems = buildNavItems(communityMode, energy)
+  const { pathname } = useLocation()
+  const navItems = [
+    { to: "/", icon: DashboardIcon, label: "Dashboard", end: true, on: pathname === "/" },
+    { to: "/viewer", icon: VideocamIcon, label: "Viewer", on: pathUnder(pathname, "/viewer") },
+    { to: "/drives", icon: LocationOnIcon, label: "Trips", on: tripsActive(pathname) },
+    ...(energy ? [{ to: "/energy", icon: BoltIcon, label: "Energy", on: pathUnder(pathname, "/energy") }] : []),
+    { to: "/files", icon: FolderOpenIcon, label: "Library", on: libraryActive(pathname) },
+    { to: "/logs", icon: ReceiptLongIcon, label: "Logs", on: pathUnder(pathname, "/logs") },
+    { to: "/settings", icon: SettingsIcon, label: "Settings", on: pathUnder(pathname, "/settings") },
+    { to: "/more", icon: MenuIcon, label: "More", on: moreActive(pathname) },
+  ]
 
   return (
     <aside
@@ -126,19 +84,17 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
             <NavLink
               key={item.to}
               to={item.to}
-              end={item.to === "/"}
-              // Label collapsed navigation with the native tooltip.
+              end={item.end}
               title={collapsed ? item.label : undefined}
               aria-label={collapsed ? item.label : undefined}
-              className={({ isActive }) =>
-                cn(
-                  "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
-                  collapsed && "justify-center",
-                  isActive
-                    ? "bg-blue-500/15 text-blue-400"
-                    : "text-slate-400 hover:bg-white/5 hover:text-slate-200"
-                )
-              }
+              aria-current={item.on ? "page" : undefined}
+              className={cn(
+                "flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium transition active:scale-[0.98]",
+                collapsed && "justify-center",
+                item.on
+                  ? "bg-white/10 text-slate-50"
+                  : "text-slate-400 hover:bg-white/5 hover:text-slate-200"
+              )}
             >
               <span className="relative shrink-0">
                 <item.icon className="h-5 w-5" />
@@ -161,41 +117,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
         })}
       </nav>
 
-      <NavLink
-        to="/terminal"
-        title={collapsed ? "Terminal" : undefined}
-        aria-label={collapsed ? "Terminal" : undefined}
-        className={({ isActive }) =>
-          cn(
-            "mx-2 mb-1 flex items-center gap-2 rounded-lg px-3 py-2 text-xs transition-colors",
-            collapsed && "justify-center",
-            isActive
-              ? "bg-blue-500/10 text-blue-400"
-              : "text-slate-600 hover:bg-white/5 hover:text-slate-400"
-          )
-        }
-      >
-        <Terminal2Icon className="h-3.5 w-3.5 shrink-0" />
-        {!collapsed && <span>Terminal</span>}
-      </NavLink>
-
-      <NavLink
-        to="/support"
-        title={collapsed ? "AI Support & Help" : undefined}
-        aria-label={collapsed ? "AI Support & Help" : undefined}
-        className={({ isActive }) =>
-          cn(
-            "mx-2 mb-1 flex items-center gap-2 rounded-lg px-3 py-2 text-xs transition-colors",
-            collapsed && "justify-center",
-            isActive
-              ? "bg-blue-500/10 text-blue-400"
-              : "text-slate-600 hover:bg-white/5 hover:text-slate-400"
-          )
-        }
-      >
-        <SmartToyIcon className="h-3.5 w-3.5 shrink-0" />
-        {!collapsed && <span>AI Support &amp; Help</span>}
-      </NavLink>
+      <ThemeToggle compact={collapsed} className={cn("mx-2 mb-1", collapsed && "px-0")} />
 
       <div
         title={collapsed ? (connState === "connected" ? "Connected" : connState === "reconnecting" ? "Reconnecting" : "Offline") : undefined}
