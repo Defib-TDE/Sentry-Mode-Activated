@@ -747,6 +747,9 @@ export function BlePairButton() {
             key from the car's Locks screen, then pair again as Driver.
           </p>
         )}
+        <p className="mt-2 text-xs leading-relaxed text-slate-500">
+          The car lists this Pi as Unknown key. Pairing can mark it as a cloud key and as Driver or Owner, but the request has no name, so this screen cannot set SentryUSB as the label. If that key on the car's Locks screen offers a rename, set it there.
+        </p>
       </div>
 
       <p
