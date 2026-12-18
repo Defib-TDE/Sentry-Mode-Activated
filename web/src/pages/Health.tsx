@@ -57,7 +57,7 @@ export function HealthView({
   const gadgetDown = udc !== "" && udc !== "configured"
   const unclean = power?.shutdown?.clean === false
   const stalls = power?.stalls ?? []
-  const headline = underNow ? "Undervoltage" : usb2.length ? "SSD on USB 2" : unclean ? "Last shutdown was not clean" : "Power looks steady"
+  const headline = underNow || lowRail ? "Undervoltage" : usb2.length ? "SSD on USB 2" : unclean ? "Last shutdown was not clean" : "Power looks steady"
 
   return (
     <div className="space-y-3">
@@ -71,6 +71,7 @@ export function HealthView({
         <p className="font-medium">{headline}</p>
         <p className="mt-1 text-xs opacity-80">
           {underNow && "The 5V rail is undervolting now. A USB hub or a hungry SSD does this, and the gadget drops with it. "}
+          {!underNow && lowRail && "The 5V rail is under 4.8 V even though the throttle flags are clear. A hub or a hungry SSD does this. "}
           {!underNow && underPast && "Undervoltage happened earlier this boot. If the car keeps losing the drive, check the hub, cable, and Pi 5 USB current setting. "}
           {usb2.length > 0 && `Storage link is ${usb2.map((d) => `${d.speed_mbps} Mbps`).join(", ")} instead of 5000. That is a USB 2 cable, port, or hub. `}
           {gadgetDown && `Gadget state is “${udc}”, so the car is not using the drive. `}

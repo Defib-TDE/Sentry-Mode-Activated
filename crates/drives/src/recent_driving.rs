@@ -266,7 +266,16 @@ fn filter_file_with(root: &Path, input: &Path, output: &Path, remember: &Path, d
     anyhow::ensure!(input != output, "input and output must differ");
     let candidates = std::fs::read_to_string(input)?;
     let motion = db.map(load_motion).unwrap_or_default();
-    let outcome = select_tagged(&candidates, &read_known(remember), |rec| {
+    // A cached nodata line is not final. It may be from before this check
+    // consulted telemetry, or from a minute that had no samples yet. Ask again.
+    // A clip that is still unclassified is written back as nodata.
+    let mut known = read_known(remember);
+    let retry: Vec<String> = known.verdicts.iter()
+        .filter(|(rec, verdict)| **verdict == Verdict::NoData && !known.telemetry.contains(*rec))
+        .map(|(rec, _)| (*rec).clone())
+        .collect();
+    for rec in retry { known.verdicts.remove(&rec); }
+    let outcome = select_tagged(&candidates, &known, |rec| {
         match front_verdict(&root.join(format!("{rec}-front.mp4"))).ok() {
             Some(v @ Verdict::Driving) | Some(v @ Verdict::Parked) => Some((v, false)),
             Some(Verdict::NoData) => match classify_recording(rec, &motion) {
@@ -525,5 +534,31 @@ mod tests {
         assert!(cache.contains("parked-telemetry"), "{cache}");
         assert!(cache.contains("driving-telemetry"), "{cache}");
         assert!(!cache.contains("# tesla-data-seen"));
+    }
+
+    #[test]
+    fn a_cached_nodata_clip_is_reclassified_when_telemetry_covers_it() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("RecentClips/2026-11-09")).unwrap();
+        for ts in ["10-00-00", "10-01-00"] {
+            std::fs::write(dir.path().join(format!("{}-front.mp4", rec(ts))), mp4(None)).unwrap();
+        }
+        let db_path = dir.path().join("drive-data.db");
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch("CREATE TABLE telemetry_samples (ts INTEGER PRIMARY KEY, odometer_mi REAL, latitude REAL, longitude REAL);").unwrap();
+        let parked = rec("10-00-00");
+        let (start, end) = crate::aggregate_telemetry::window_for_route_file(&parked).unwrap();
+        for (ts, odo) in [(start, 10.0_f64), (end - 5, 10.0)] {
+            conn.execute("INSERT INTO telemetry_samples (ts, odometer_mi) VALUES (?1, ?2)", rusqlite::params![ts, odo]).unwrap();
+        }
+        let (input, output, remember) = (dir.path().join("in"), dir.path().join("out"), dir.path().join("checked"));
+        std::fs::write(&remember, format!("{parked} nodata\n")).unwrap();
+        std::fs::write(&input, format!("{}{}", cams("10-00-00"), cams("10-01-00"))).unwrap();
+        filter_file_with(dir.path(), &input, &output, &remember, Some(&db_path)).unwrap();
+        let kept = std::fs::read_to_string(&output).unwrap();
+        assert!(!kept.contains("10-00-00"), "cached nodata is parked once telemetry covers it: {kept}");
+        assert!(kept.contains("10-01-00"), "a later minute with no telemetry is still archived");
+        let cache = std::fs::read_to_string(&remember).unwrap();
+        assert!(cache.contains("parked-telemetry"), "{cache}");
     }
 }

@@ -9,6 +9,7 @@
 //! There is no fixed pack-size constant. `pack_kwh_est` is K × rated range
 //! / battery percent × 100, a display estimate only.
 
+use chrono::TimeZone;
 use serde_json::{Value, json};
 
 pub const FALLBACK_KWH_PER_RATED_MI: f64 = 0.236;
@@ -755,9 +756,7 @@ fn round_n(x: f64, n: u32) -> f64 {
 pub fn parse_ble_line(line: &str) -> Option<BleSight> {
     let rest = line.strip_prefix('[')?;
     let (stamp, after) = rest.split_once(']')?;
-    let ts = chrono::DateTime::parse_from_str(stamp.trim(), "%Y-%m-%d %H:%M:%S %z")
-        .ok()?
-        .timestamp();
+    let ts = ble_stamp_unix(stamp.trim())?;
     let age = after.split_whitespace().find_map(|tok| {
         let v = tok.strip_prefix("cam_age=")?.trim_end_matches('s');
         if v == "<never>" {
@@ -768,9 +767,22 @@ pub fn parse_ble_line(line: &str) -> Option<BleSight> {
     Some(BleSight { ts, cam_age_s: age })
 }
 
+/// `diag_log` writes the Pi's local time with `%Z` (`EDT`, `MDT`). A numeric
+/// `%z` offset is accepted too. The zone name is the Pi's own zone, so the
+/// clock time is read as local, the same way clip filenames are.
+fn ble_stamp_unix(stamp: &str) -> Option<i64> {
+    if let Ok(dt) = chrono::DateTime::parse_from_str(stamp, "%Y-%m-%d %H:%M:%S %z") {
+        return Some(dt.timestamp());
+    }
+    let naive = stamp.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+    let naive = chrono::NaiveDateTime::parse_from_str(&naive, "%Y-%m-%d %H:%M:%S").ok()?;
+    Some(chrono::Local.from_local_datetime(&naive).earliest()?.timestamp())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
 
     fn row(ts: i64, range: f64, pct: f64, odo: f64) -> Sample {
         Sample {
@@ -906,5 +918,10 @@ mod tests {
                 .cam_age_s
                 .is_none()
         );
+        // diag_log writes a zone name (`%Z`), not a numeric offset.
+        let named = parse_ble_line("[2026-12-18 01:02:03 MDT] car=Awake cam_age=45s state_age=12s").unwrap();
+        assert_eq!(named.cam_age_s, Some(45));
+        let naive = chrono::NaiveDateTime::parse_from_str("2026-12-18 01:02:03", "%Y-%m-%d %H:%M:%S").unwrap();
+        assert_eq!(named.ts, chrono::Local.from_local_datetime(&naive).earliest().unwrap().timestamp());
     }
 }

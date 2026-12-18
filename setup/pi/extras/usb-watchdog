@@ -55,9 +55,10 @@ car_should_record(){
   SENTRY=$(gate_get sentry_mode); SHIFT=$(gate_get shift_state); upd=$(gate_get updated)
   GATE_AGE=$(( now - ${upd:-0} ))
   if [ "$GATE_AGE" -gt "$GATE_MAX_AGE" ]; then WHY="BLE car state stale (${GATE_AGE}s old)"; return 1; fi
-  case "$SHIFT" in D|R|N) WHY="driving (shift=$SHIFT)"; return 0;; esac
-  # Idle/Quiet are NOT treated as "should be recording": the car legitimately writes nothing then.
-  case "$SENTRY" in Armed|Aware|Panic) WHY="Sentry active (sentry_mode=$SENTRY)"; return 0;; esac
+  # The gate file writes Debug names (Drive, Reverse, Neutral). Older lines used D/R/N.
+  case "$SHIFT" in D|R|N|Drive|Reverse|Neutral) WHY="driving (shift=$SHIFT)"; return 0;; esac
+  # Quiet is armed and still recording. Idle is not: the car is awake and writes nothing.
+  case "$SENTRY" in Armed|Aware|Panic|Quiet) WHY="Sentry active (sentry_mode=$SENTRY)"; return 0;; esac
   WHY="car not expected to record (sentry_mode=${SENTRY:-?}, shift=${SHIFT:-?})"; return 1
 }
 
