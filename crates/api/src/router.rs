@@ -45,6 +45,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/status", get(crate::status::get_status_http))
         .route("/api/energy", get(crate::energy::get_energy))
         .route("/api/system/power-health", get(crate::power_health::power_health))
+        .route("/api/system/fsck-next-boot", post(crate::power_health::schedule_fsck))
         .route(
             "/api/dashboard-snapshot",
             get(crate::status::dashboard_snapshot),

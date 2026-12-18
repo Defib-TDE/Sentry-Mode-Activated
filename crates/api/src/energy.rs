@@ -5,6 +5,7 @@
 //! ENERGY_PAGE_ENABLED is true, so a Pi that never opens it does not
 //! scan the database.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -26,6 +27,22 @@ struct Cache {
 }
 
 static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+static REFRESHING: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CacheHit {
+    Fresh,
+    Stale,
+    Miss,
+}
+
+fn cache_hit(age: Option<Duration>) -> CacheHit {
+    match age {
+        Some(age) if age < Duration::from_secs(CACHE_SECS) => CacheHit::Fresh,
+        Some(_) => CacheHit::Stale,
+        None => CacheHit::Miss,
+    }
+}
 
 pub async fn get_energy(
     Query(q): Query<std::collections::HashMap<String, String>>,
@@ -37,30 +54,63 @@ pub async fn get_energy(
             Json(json!({"ok": true, "enabled": enabled})),
         );
     }
-    if let Some(hit) = cached() {
-        return (StatusCode::OK, Json(hit));
+    let cached = CACHE.lock().ok().and_then(|guard| {
+        guard.as_ref().map(|hit| (cache_hit(Some(hit.at.elapsed())), hit.body.clone()))
+    });
+    match cached {
+        Some((CacheHit::Fresh, body)) => return (StatusCode::OK, Json(body)),
+        Some((CacheHit::Stale, mut body)) => {
+            refresh_in_background();
+            if let Some(obj) = body.as_object_mut() {
+                obj.insert("refreshing".into(), json!(true));
+            }
+            return (StatusCode::OK, Json(body));
+        }
+        _ => {}
+    }
+    // One cold build. A second request that arrives while it runs waits on
+    // the same flag and then reads whatever the first build stored.
+    if REFRESHING.swap(true, Ordering::AcqRel) {
+        for _ in 0..40 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            if let Some((CacheHit::Fresh, body)) = CACHE.lock().ok().and_then(|guard| {
+                guard.as_ref().map(|hit| (cache_hit(Some(hit.at.elapsed())), hit.body.clone()))
+            }) {
+                return (StatusCode::OK, Json(body));
+            }
+            if !REFRESHING.load(Ordering::Acquire) {
+                break;
+            }
+        }
     }
     let body = match tokio::task::spawn_blocking(build).await {
         Ok(body) => body,
-        Err(e) => {
-            json!({"ok": false, "enabled": true, "error": format!("energy task failed: {e}")})
-        }
+        Err(e) => json!({"ok": false, "enabled": true, "error": format!("energy task failed: {e}")}),
     };
-    if body.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-        if let Ok(mut guard) = CACHE.lock() {
-            *guard = Some(Cache {
-                at: Instant::now(),
-                body: body.clone(),
-            });
-        }
-    }
+    store_cache(&body);
+    REFRESHING.store(false, Ordering::Release);
     (StatusCode::OK, Json(body))
 }
 
-fn cached() -> Option<Value> {
-    let guard = CACHE.lock().ok()?;
-    let hit = guard.as_ref()?;
-    (hit.at.elapsed() < Duration::from_secs(CACHE_SECS)).then(|| hit.body.clone())
+fn store_cache(body: &Value) {
+    if body.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        return;
+    }
+    if let Ok(mut guard) = CACHE.lock() {
+        *guard = Some(Cache { at: Instant::now(), body: body.clone() });
+    }
+}
+
+fn refresh_in_background() {
+    if REFRESHING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    tokio::spawn(async move {
+        if let Ok(body) = tokio::task::spawn_blocking(build).await {
+            store_cache(&body);
+        }
+        REFRESHING.store(false, Ordering::Release);
+    });
 }
 
 pub(crate) fn energy_enabled() -> bool {
@@ -234,5 +284,12 @@ mod tests {
         assert!(!flag_on(Some("")));
         assert!(flag_on(Some("true")));
         assert!(flag_on(Some("YES")));
+    }
+
+    #[test]
+    fn a_fresh_report_is_reused_and_an_old_one_is_stale() {
+        assert_eq!(cache_hit(None), CacheHit::Miss);
+        assert_eq!(cache_hit(Some(Duration::from_secs(10))), CacheHit::Fresh);
+        assert_eq!(cache_hit(Some(Duration::from_secs(CACHE_SECS))), CacheHit::Stale);
     }
 }
