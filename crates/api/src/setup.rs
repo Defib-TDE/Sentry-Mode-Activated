@@ -234,7 +234,10 @@ pub async fn save_setup_config(
         let _rw = sentryusb_config::rootfs::WritableRoot::acquire();
         let written = sentryusb_config::write_file(config_path, &body);
         match &written {
-            Ok(()) => apply_kernel_settings(&body),
+            Ok(()) => {
+                apply_kernel_settings(&body);
+                crate::pi_extras::apply_saved(&body);
+            },
             Err(_) => recorded.into_iter().for_each(|r| r.undo()),
         }
         written

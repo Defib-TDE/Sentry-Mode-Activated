@@ -405,6 +405,9 @@ async fn main() {
     // BLE_ENABLED while keeping absent BLE_KEEP_AWAKE_ENABLED off.
     // Existing explicit keep-awake choices are preserved.
     sentryusb_api::ble::migrate_legacy_ble_flag();
+    // Opt-in units (watchdog, clean shutdown, clock save) and the timesyncd
+    // DNS fix. No-op unless this is a Pi with /backingfiles.
+    std::thread::spawn(sentryusb_api::pi_extras::apply_installed);
     // Note (#336): the BLE_KEEP_AWAKE_VIA_SAMPLER seed call was removed.
     // The 4-valued flag is no longer read by the sampler — keep-awake
     // now always dispatches `charge-port-close` inline at the end of an

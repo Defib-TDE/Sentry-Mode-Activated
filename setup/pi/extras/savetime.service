@@ -1,0 +1,7 @@
+[Unit]
+Description=Save current time to /mutable
+RequiresMountsFor=/mutable
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/savetime

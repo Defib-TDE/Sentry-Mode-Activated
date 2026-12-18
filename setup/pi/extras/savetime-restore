@@ -1,0 +1,13 @@
+#!/bin/bash
+# Set clock forward to saved time if saved > current. Use --dry-run to only report.
+F=/mutable/savedtime
+saved=$(cat "$F" 2>/dev/null || echo 0)
+[[ "$saved" =~ ^[0-9]+$ ]] || exit 0
+now=$(date -u +%s)
+if [ "$saved" -gt "$now" ]; then
+  echo "savetime-restore: clock $now behind saved $saved -> advancing"
+  [ "$1" = "--dry-run" ] || date -u -s "@$saved" >/dev/null
+else
+  echo "savetime-restore: clock $now >= saved $saved, nothing to do"
+fi
+exit 0

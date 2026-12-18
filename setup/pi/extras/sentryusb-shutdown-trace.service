@@ -1,0 +1,19 @@
+[Unit]
+Description=Shutdown trace (late stage + boot marker) to /mutable/shutdown-trace.log
+DefaultDependencies=no
+RequiresMountsFor=/mutable
+After=mutable.mount backingfiles.mount
+# Starts before clean-release, so it stops AFTER it (but still before /mutable unmounts)
+Before=sentryusb-clean-release.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/sentryusb-shutdown-trace boot
+ExecStop=/usr/local/bin/sentryusb-shutdown-trace late
+TimeoutStopSec=40
+
+[Install]
+WantedBy=multi-user.target
