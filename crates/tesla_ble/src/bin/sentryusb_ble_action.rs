@@ -91,14 +91,7 @@ const IPC_SOCKET: &str = "/tmp/sentryusb-telemetry.sock";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,btleplug=warn".into()),
-        )
-        .with_target(false)
-        .with_writer(std::io::stderr)
-        .init();
+    sentryusb_shell::init_journal_tracing("info,btleplug=warn", false, true);
 
     let verb = match std::env::args().nth(1) {
         Some(v) => v,

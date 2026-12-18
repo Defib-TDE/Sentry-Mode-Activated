@@ -148,12 +148,11 @@ async fn main() {
     let t0 = std::time::Instant::now();
 
     // Initialize tracing
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "sentryusb=info,sentryusb_api=info,sentryusb_drives=info,tower_http=info".into()),
-        )
-        .init();
+    sentryusb_shell::init_journal_tracing(
+        "sentryusb=info,sentryusb_api=info,sentryusb_drives=info,tower_http=info",
+        true,
+        false,
+    );
 
     macro_rules! phase {
         ($name:expr) => {

@@ -348,13 +348,7 @@ impl Schedule {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info".into()),
-        )
-        .with_target(false)
-        .init();
+    sentryusb_shell::init_journal_tracing("info", false, false);
 
     info!("sentryusb-tesla-telemetry starting");
 
@@ -416,6 +410,12 @@ async fn main() -> Result<()> {
     // Last parked-awake refresh (climate + charge while Quiet but
     // recording), keeping battery/temps fresh during Sentry/charging.
     let mut last_parked_awake_refresh: Option<Instant> = None;
+    // Failed climate/charge/closures refreshes while parked. Stretches
+    // the next try and ignores a cam file that still looks awake.
+    let mut parked_refresh_failures: u32 = 0;
+    // The last active tick could not reach the car. The next tick reads
+    // the body controller and stays there while the car is asleep.
+    let mut sleep_poll_backoff = false;
     // Separate, rarer TPMS timer (30 min) — TPMS doesn't change while
     // parked. Bundled into the same Sample row when both fire together.
     let mut last_parked_awake_tpms_refresh: Option<Instant> = None;
@@ -545,6 +545,8 @@ async fn main() -> Result<()> {
                     &mut nudge_retry_count,
                     &mut last_nudge_notification_at,
                     &mut force_full_poll,
+                    &mut parked_refresh_failures,
+                    &mut sleep_poll_backoff,
                 ).await;
                 // Keep-Accessory-Power automation runs after each tick
                 // with the freshly-updated signals. Best-effort; gated
@@ -655,7 +657,34 @@ fn resolve_gate_inputs(
 /// Sentry off writes no clips, so usb_watch reads Asleep/Idle while
 /// the car is wide awake. Polling an awake car adds no wake-up drain.
 fn should_refresh_parked_awake(observation: CarState, bc_awake: Option<bool>) -> bool {
+    // The body controller is the sleep signal. A cam file that is still
+    // fresh for a minute after the car sleeps must not keep climate,
+    // charge, and closures running against an asleep car.
+    if bc_awake == Some(false) {
+        return false;
+    }
     observation == CarState::Awake || bc_awake == Some(true)
+}
+
+/// After a failed full refresh, cam-mtime "awake" is not enough to try
+/// again. The body controller has to say the car is awake, and the wait
+/// stretches so a sleeping car is left on the body controller.
+fn parked_awake_refresh_allowed(
+    observation: CarState,
+    bc_awake: Option<bool>,
+    failures: u32,
+) -> bool {
+    if !should_refresh_parked_awake(observation, bc_awake) {
+        return false;
+    }
+    failures == 0 || bc_awake == Some(true)
+}
+
+fn parked_refresh_wait(failures: u32) -> Duration {
+    let shift = failures.min(3);
+    PARKED_AWAKE_REFRESH_INTERVAL
+        .saturating_mul(1u32 << shift)
+        .min(Duration::from_secs(15 * 60))
 }
 
 /// One main-loop iteration; returns how long to sleep before the next,
@@ -695,6 +724,8 @@ async fn tick(
     nudge_retry_count: &mut u32,
     last_nudge_notification_at: &mut Option<Instant>,
     force_full_poll: &mut bool,
+    parked_refresh_failures: &mut u32,
+    sleep_poll_backoff: &mut bool,
 ) -> (Duration, Option<BleConfig>) {
     let cfg = match BleConfig::load() {
         Ok(c) => c,
@@ -1062,14 +1093,21 @@ async fn tick(
             // shift out of Park, so reaching here means still-parked
             // — and someone sitting in a charging car shouldn't
             // freeze the charge telemetry.
-            if !connect_failed && should_refresh_parked_awake(observation, bc_awake) {
+            if bc_awake == Some(false) {
+                *parked_refresh_failures = 0;
+            }
+            if !connect_failed
+                && parked_awake_refresh_allowed(observation, bc_awake, *parked_refresh_failures)
+            {
                 // Two independent timers in this branch:
-                //   * `refresh_due`   — climate + charge every 3 min
+                //   * `refresh_due`   — climate + charge, 3 min until a
+                //     failure, then longer, and only while the body
+                //     controller still says awake
                 //   * `tpms_due`      — tire pressure every 30 min
                 // Either firing opens this poll cycle; both can fire
                 // in the same tick and get bundled into one Sample.
                 let refresh_due = last_parked_awake_refresh
-                    .map(|t| t.elapsed() >= PARKED_AWAKE_REFRESH_INTERVAL)
+                    .map(|t| t.elapsed() >= parked_refresh_wait(*parked_refresh_failures))
                     .unwrap_or(true);
                 let tpms_due = last_parked_awake_tpms_refresh
                     .map(|t| t.elapsed() >= PARKED_AWAKE_TPMS_INTERVAL)
@@ -1082,6 +1120,7 @@ async fn tick(
                         ..Sample::default()
                     };
                     let mut any_ok = false;
+                    let mut state_ok = false;
 
                     if refresh_due {
                         match sample_ble::sample_climate_ble(session).await {
@@ -1097,6 +1136,7 @@ async fn tick(
                                 refresh.min_avail_temp_c = c.min_avail_temp_c;
                                 refresh.max_avail_temp_c = c.max_avail_temp_c;
                                 any_ok = true;
+                                state_ok = true;
                             }
                             Err(e) => warn!("parked-awake climate refresh failed: {e:#}"),
                         }
@@ -1121,6 +1161,7 @@ async fn tick(
                                 }
                                 note_charge(refresh.ts, c.battery_pct, c.charging_state);
                                 any_ok = true;
+                                state_ok = true;
                             }
                             Err(e) => warn!("parked-awake charge refresh failed: {e:#}"),
                         }
@@ -1138,6 +1179,7 @@ async fn tick(
                                     *last_sentry_mode = Some(TimedReading::now(sm));
                                 }
                                 note_closures(&c);
+                                state_ok = true;
                             }
                             Err(e) => warn!("parked-awake closures refresh failed: {e:#}"),
                         }
@@ -1145,6 +1187,15 @@ async fn tick(
                         // location_name in `state drive`, which Quiet
                         // doesn't call. Fine — parked means not moving.
                         *last_parked_awake_refresh = Some(Instant::now());
+                        if state_ok {
+                            *parked_refresh_failures = 0;
+                        } else {
+                            *parked_refresh_failures = parked_refresh_failures.saturating_add(1);
+                            info!(
+                                "parked-awake refresh failed; staying on the body controller for {}s unless it reports awake",
+                                parked_refresh_wait(*parked_refresh_failures).as_secs()
+                            );
+                        }
                     }
 
                     if tpms_due {
@@ -1221,6 +1272,45 @@ async fn tick(
                 Err(e) => {
                     warn!("failed to acquire radio lock: {e}");
                     return (RADIO_CONTENDED_BACKOFF, Some(cfg));
+                }
+            }
+        }
+
+        // A previous full-state poll could not reach the car. Ask the
+        // body controller, which answers while the car is asleep, and
+        // do not repeat climate, charge, and closures until it says awake.
+        if *sleep_poll_backoff {
+            match sample_ble::sample_body_controller_ble(session).await {
+                Ok(bc) => {
+                    let _ = std::fs::write(
+                        "/mutable/sentryusb-bc-seen",
+                        format!("{}\n", bc.sample.ts),
+                    );
+                    persist(conn, bc.sample);
+                    if bc.awake == Some(true) {
+                        *sleep_poll_backoff = false;
+                    } else {
+                        info!(
+                            "full-state polls paused: body controller {}",
+                            if bc.awake == Some(false) {
+                                "says the car is asleep"
+                            } else {
+                                "did not confirm the car is awake"
+                            }
+                        );
+                        if *held_radio {
+                            release_radio().await;
+                            *held_radio = false;
+                        }
+                        return (QUIET_INTERVAL, Some(cfg));
+                    }
+                }
+                Err(_) => {
+                    if *held_radio {
+                        release_radio().await;
+                        *held_radio = false;
+                    }
+                    return (QUIET_INTERVAL, Some(cfg));
                 }
             }
         }
@@ -1353,13 +1443,7 @@ async fn tick(
                             *last_lon = lo;
                         }
                         *last_location_poll = Some(tick_now);
-                        info!(
-                            "state-poll: location gps={}",
-                            if la.is_some() && lo.is_some() { "present" } else { "absent" }
-                        );
-                        if sample_ble::location_log_opt_in() && la.is_some() {
-                            debug!("state-poll: gps redacted");
-                        }
+                        sample_ble::log_gps_poll(la.is_some() && lo.is_some());
                         // Expose the current fix for the web UI's "Use
                         // current location" button (sets the home geofence).
                         // Best-effort; tiny JSON on the writable /mutable.
@@ -1701,6 +1785,12 @@ async fn tick(
                     }
                 }
             }
+        }
+
+        if connect_failed {
+            *sleep_poll_backoff = true;
+        } else if any_call_ran {
+            *sleep_poll_backoff = false;
         }
 
         // Live gate snapshot for the BLE card (not the DB).
@@ -2436,6 +2526,21 @@ mod tests {
         assert!(!should_refresh_parked_awake(CarState::Idle, None));
         // Clip writes alone are still sufficient (BC unread).
         assert!(should_refresh_parked_awake(CarState::Awake, None));
+        // A fresh cam file does not override the body controller.
+        assert!(!should_refresh_parked_awake(CarState::Awake, Some(false)));
+        assert!(!should_refresh_parked_awake(CarState::Idle, Some(false)));
+    }
+
+    #[test]
+    fn a_failed_parked_refresh_does_not_retry_on_cam_mtime_alone() {
+        assert!(parked_awake_refresh_allowed(CarState::Awake, None, 0));
+        assert!(!parked_awake_refresh_allowed(CarState::Awake, None, 1));
+        assert!(parked_awake_refresh_allowed(CarState::Asleep, Some(true), 1));
+        assert!(!parked_awake_refresh_allowed(CarState::Awake, Some(false), 0));
+        assert_eq!(parked_refresh_wait(0), Duration::from_secs(180));
+        assert_eq!(parked_refresh_wait(1), Duration::from_secs(360));
+        assert_eq!(parked_refresh_wait(3), Duration::from_secs(15 * 60));
+        assert_eq!(parked_refresh_wait(8), Duration::from_secs(15 * 60));
     }
 
     #[test]

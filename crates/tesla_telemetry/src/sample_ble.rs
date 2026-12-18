@@ -12,7 +12,7 @@ use anyhow::Result;
 use sentryusb_tesla_ble::{
     keys::KeyPair, manager::PersistentSession, proto::car_server,
 };
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 
 use crate::sample::{
     BodyControllerSample, ChargeDetail, ChargeResult, ChargingState, ClimateDetail, ClimateResult,
@@ -154,18 +154,10 @@ pub async fn sample_drive_ble(session: &PersistentSession) -> Result<DriveResult
     };
     let meta = build_meta(drive.timestamp.as_ref(), started);
 
-    // Presence only. The street address is never written at info, and a
-    // debug opt-in still redacts it.
-    info!(
-        "state-poll: drive=ok({}ms) location={} via in-process BLE",
-        elapsed,
-        if location_name.is_some() { "present" } else { "absent" }
-    );
-    if location_log_opt_in() {
-        if let Some(name) = &location_name {
-            debug!("state-poll: location redacted ({} chars)", name.chars().count());
-        }
-    }
+    // Presence only. The street, the place, and the coordinates are not
+    // arguments of this line. The journal formatter also strips them if a
+    // later change, or an error's Debug text, tries to write them.
+    log_drive_poll(elapsed, location_name.as_deref());
 
     use car_server::drive_state as ds;
     let detail = DriveDetail {
@@ -205,10 +197,23 @@ pub async fn sample_drive_ble(session: &PersistentSession) -> Result<DriveResult
     })
 }
 
-/// True only when the owner set `SENTRYUSB_LOG_LOCATION=1`. Even then the
-/// log names the length of an address, never the address or coordinates.
-pub fn location_log_opt_in() -> bool {
-    std::env::var("SENTRYUSB_LOG_LOCATION").ok().as_deref() == Some("1")
+/// Drive-poll log line. `place` is accepted so a test can pass a real
+/// address and fail if that address is written. Only present or absent
+/// is formatted.
+pub fn log_drive_poll(elapsed_ms: u128, place: Option<&str>) {
+    info!(
+        "state-poll: drive=ok({}ms) location={} via in-process BLE",
+        elapsed_ms,
+        if place.is_some() { "present" } else { "absent" }
+    );
+}
+
+/// GPS-poll log line. The coordinates are not formatted.
+pub fn log_gps_poll(has_fix: bool) {
+    info!(
+        "state-poll: location gps={}",
+        if has_fix { "present" } else { "absent" }
+    );
 }
 
 /// Emit a one-line summary of live drive + navigation detail. Logged only
@@ -748,5 +753,18 @@ mod tests {
         assert_eq!(seen_secs(Some(&at(1_699_993_000))), Some(1_699_993_000));
         assert_eq!(seen_secs(Some(&at(0))), None);
         assert_eq!(seen_secs(None), None);
+    }
+
+    #[test]
+    fn a_location_value_is_not_logged() {
+        let place = "LOCATIONVALUE";
+        let text = sentryusb_shell::capture_journal_for_test(|| {
+            super::log_drive_poll(15, Some(place));
+            super::log_gps_poll(true);
+        });
+        assert!(!text.contains(place), "{text}");
+        assert!(text.contains("location=present"), "{text}");
+        assert!(text.contains("location gps=present"), "{text}");
+        assert!(!text.contains("redacted"), "{text}");
     }
 }

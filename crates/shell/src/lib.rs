@@ -4,6 +4,12 @@ use anyhow::{bail, Result};
 use tokio::process::Command;
 use tracing::debug;
 
+mod journal;
+mod power;
+
+pub use journal::{capture_journal_for_test, init_journal_tracing, redact_for_log};
+pub use power::record_power_request;
+
 /// Default command timeout.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 

@@ -20,6 +20,7 @@ pub async fn reboot() -> (StatusCode, Json<serde_json::Value>) {
 
 /// Starts shutdown asynchronously, trying commands supported by different images.
 pub async fn shutdown() -> (StatusCode, Json<serde_json::Value>) {
+    sentryusb_shell::record_power_request("shutdown", "settings-shutdown");
     tokio::spawn(async {
         if sentryusb_shell::run("poweroff", &[]).await.is_ok() {
             return;

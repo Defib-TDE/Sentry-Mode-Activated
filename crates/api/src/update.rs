@@ -175,6 +175,10 @@ pub(crate) async fn start_install(
                     "output": msg
                 }));
 
+                // Synced before the restart sleeps. The process that is about
+                // to reboot is this one, so the line has to be on disk now.
+                crate::power_health::record_reboot_request("update-install");
+
                 // Allow each WebSocket status to reach the client before rebooting.
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 hub.broadcast("update_status", serde_json::json!({
@@ -183,7 +187,6 @@ pub(crate) async fn start_install(
                 }));
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
-                crate::power_health::record_reboot_request("update-install");
                 match sentryusb_shell::run("reboot", &[]).await {
                     Ok(_) => {
                         let e = await_reboot().await;
