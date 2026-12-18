@@ -27,7 +27,7 @@
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-REPO="${REPO:-Sentry-Six/Sentry-USB-Rusty}"
+REPO="${REPO:-Defib-TDE/Sentry-Mode-Activated}"
 TAG=""
 OUT_DIR="$PWD/deploy"
 INSTALLER="$SCRIPT_DIR/../install-pi.sh"

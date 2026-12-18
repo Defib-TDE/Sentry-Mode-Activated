@@ -555,9 +555,9 @@ export TEMPERATURE_POSTARCHIVE=true
 #export DIRTY_RATIO=80
 #export CPU_GOVERNOR=conservative
 
-# Uncomment and change if you want setup scripts to be pulled
-# from a different repo than github.com/Sentry-Six/Sentry-USB-Rusty
-# export REPO=Sentry-Six
+# Uncomment and change if you want updates from a different GitHub repo.
+# This fork defaults to Defib-TDE/Sentry-Mode-Activated. Use owner/name.
+# export REPO=Defib-TDE/Sentry-Mode-Activated
 
 # Uncomment and change if you want a different branch than main-dev
 # export BRANCH=main-dev

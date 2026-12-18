@@ -8,7 +8,7 @@
 #
 # Usage:
 #   sudo -i
-#   curl -fsSL https://raw.githubusercontent.com/Sentry-Six/Sentry-USB-Rusty/main/install-pi.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/Defib-TDE/Sentry-Mode-Activated/main/install-pi.sh | bash
 #
 # Or with a local binary:
 #   bash install-pi.sh /path/to/sentryusb-binary
@@ -21,7 +21,7 @@
 
 set -Eeuo pipefail
 
-REPO="${REPO:-Sentry-Six/Sentry-USB-Rusty}"
+REPO="${REPO:-Defib-TDE/Sentry-Mode-Activated}"
 INSTALL_DIR="${SENTRYUSB_INSTALL_DIR:-/opt/sentryusb}"
 BINARY_NAME="sentryusb"
 REMOUNT_HELPER="${SENTRYUSB_REMOUNT_HELPER:-/root/bin/remountfs_rw}"
