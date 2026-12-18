@@ -586,9 +586,10 @@ export default function Dashboard() {
       />
 
       <CarControls
-        sentryQuiet={status.cam_last_write_secs == null || status.cam_last_write_secs < 0 || status.cam_last_write_secs >= 180}
-        limit={currentCharge?.limitSoc ?? null}
-        amps={currentCharge?.chargingAmps ?? null}
+        hvacOn={carStatusSample?.hvac_on ?? null}
+        sentryMode={carStatusSample?.sentry_mode ?? null}
+        portOpen={currentCharge?.chargePortOpen ?? null}
+        setpointC={carStatusSample?.driver_temp_setting_c ?? null}
       />
 
       <ActivityTile driveStats={driveStats} archiveCycle={archiveCycle} archiveProgress={archiveProgress}
