@@ -1,6 +1,10 @@
-import { useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { useUnits } from "@/lib/units"
+import {
+  CONFIRM_LIMIT_MS, climateConfirmed, pendingLabel, portConfirmed, sentryConfirmed, tempConfirmed, timedOut,
+  type WatchKind,
+} from "@/lib/commandConfirm"
 import { ClimateFavorites } from "@/components/dashboard/ClimateFavorites"
 
 type Command = "climate_on" | "climate_off" | "set_temp" | "sentry_on" | "sentry_off" | "charge_port_open" | "charge_port_close"
@@ -44,6 +48,45 @@ export function CarControls({
   const [note, setNote] = useState<string | null>(null)
   const initial = setpointC != null && Number.isFinite(setpointC) ? clampC(setpointC) : 21
   const [cabinC, setCabinC] = useState(initial)
+  const [pending, setPending] = useState<{ kind: WatchKind; expectOn: boolean; setpointC?: number; started: number; text: string } | null>(null)
+
+  function beginWatch(kind: WatchKind, expectOn: boolean, watchedC?: number) {
+    const started = Date.now()
+    const text = pendingLabel(kind, expectOn)
+    setPending({ kind, expectOn, setpointC: watchedC, started, text })
+    setPhase("sent")
+    setNote(`${text} This confirms in a few seconds.`)
+    window.dispatchEvent(new CustomEvent("sentryusb-command"))
+  }
+
+  useEffect(() => {
+    if (!pending) return
+    const matched = pending.kind === "climate"
+      ? climateConfirmed(hvacOn, pending.expectOn)
+      : pending.kind === "sentry"
+        ? sentryConfirmed(sentryMode, pending.expectOn)
+        : pending.kind === "port"
+          ? portConfirmed(portOpen, pending.expectOn)
+          : tempConfirmed(setpointC, pending.setpointC ?? Number.NaN)
+    if (matched) {
+      setPending(null)
+      setPhase("ask")
+      setNote(null)
+      return
+    }
+    if (timedOut(pending.started, Date.now())) {
+      setPending(null)
+      setPhase("failed")
+      setNote("The car has not confirmed that yet.")
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setPending(null)
+      setPhase("failed")
+      setNote("The car has not confirmed that yet.")
+    }, CONFIRM_LIMIT_MS - (Date.now() - pending.started))
+    return () => window.clearTimeout(timer)
+  }, [pending, hvacOn, sentryMode, portOpen, setpointC])
 
   function open(next: Sheet) {
     setSheet(next)
@@ -78,8 +121,10 @@ export function CarControls({
       })
       const body = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(typeof body.error === "string" ? body.error : "The car did not accept that.")
-      setPhase("sent")
-      setNote("Sent. The next reading confirms it.")
+      if (command === "climate_off") beginWatch("climate", false)
+      else if (command === "set_temp") beginWatch("temp", true, cabinC)
+      else if (command === "sentry_on" || command === "sentry_off") beginWatch("sentry", command === "sentry_on")
+      else if (command === "charge_port_open" || command === "charge_port_close") beginWatch("port", command === "charge_port_open")
     } catch (error) {
       setPhase("failed")
       setNote(error instanceof Error ? error.message : "Could not send that.")
@@ -106,8 +151,7 @@ export function CarControls({
       })
       const body = await on.json().catch(() => ({}))
       if (!on.ok) throw new Error(typeof body.error === "string" ? body.error : "Climate did not turn on.")
-      setPhase("sent")
-      setNote("Sent. The next reading confirms it.")
+      beginWatch("climate", true)
     } catch (error) {
       setPhase("failed")
       setNote(error instanceof Error ? error.message : "Could not send that.")
@@ -120,22 +164,22 @@ export function CarControls({
       <div className="flex items-start justify-around gap-2">
         <Control
           label="Climate"
-          state={hvacOn == null ? null : hvacOn ? "On" : "Off"}
-          active={hvacOn === true}
+          state={pending?.kind === "climate" || pending?.kind === "temp" ? pending.text : hvacOn == null ? null : hvacOn ? "On" : "Off"}
+          active={pending?.kind === "climate" ? pending.expectOn : hvacOn === true}
           icon={<ClimateIcon />}
           onClick={() => open("climate")}
         />
         <Control
           label="Sentry"
-          state={sentry == null ? null : sentry === "on" ? "On" : "Off"}
-          active={sentry === "on"}
+          state={pending?.kind === "sentry" ? pending.text : sentry == null ? null : sentry === "on" ? "On" : "Off"}
+          active={pending?.kind === "sentry" ? pending.expectOn : sentry === "on"}
           icon={<SentryIcon />}
           onClick={() => open("sentry")}
         />
         <Control
           label="Charge port"
-          state={portOpen == null ? null : portOpen ? "Open" : "Closed"}
-          active={portOpen === true}
+          state={pending?.kind === "port" ? pending.text : portOpen == null ? null : portOpen ? "Open" : "Closed"}
+          active={pending?.kind === "port" ? pending.expectOn : portOpen === true}
           icon={<PortIcon />}
           onClick={() => open("port")}
         />
@@ -258,7 +302,7 @@ function Control({ label, state, active, icon, onClick }: { label: string; state
           <span className="block text-xs text-slate-500">Unknown</span>
         </span>
       ) : (
-        <span className={`text-sm ${active ? "text-blue-300" : "text-slate-400"}`}>{state}</span>
+        <span className={`whitespace-nowrap ${state.includes("…") ? "text-xs" : "text-sm"} ${active ? "text-blue-300" : "text-slate-400"}`}>{state}</span>
       )}
     </button>
   )

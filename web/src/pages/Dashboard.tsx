@@ -396,6 +396,27 @@ export default function Dashboard() {
     }
     document.addEventListener("visibilitychange", onVisible)
 
+    const unsubscribeLive = wsClient.subscribe("live_status", (data) => {
+      if (!mounted) return
+      const car = (data as { car?: CarStatusSample } | null)?.car
+      if (car && car.ts != null) setCarStatusSample(car)
+    })
+    let confirmTimer = 0
+    const onCommand = () => {
+      const pull = () => { void fetchCarStatusSample(); void fetchChargeStatus() }
+      pull()
+      window.clearInterval(confirmTimer)
+      const started = Date.now()
+      confirmTimer = window.setInterval(() => {
+        if (Date.now() - started >= 30_000) {
+          window.clearInterval(confirmTimer)
+          return
+        }
+        pull()
+      }, 2_000)
+    }
+    window.addEventListener("sentryusb-command", onCommand)
+
     const unsubscribe = wsClient.subscribe("drive_process", (data) => {
       if (!mounted) return
       processEventVersion++
@@ -428,6 +449,9 @@ export default function Dashboard() {
       clearInterval(chargeInterval)
       clearInterval(chimeInterval)
       document.removeEventListener("visibilitychange", onVisible)
+      window.removeEventListener("sentryusb-command", onCommand)
+      window.clearInterval(confirmTimer)
+      unsubscribeLive()
       unsubscribe()
     }
   }, [])

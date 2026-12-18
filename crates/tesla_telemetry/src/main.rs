@@ -484,6 +484,12 @@ async fn main() -> Result<()> {
     let mut sigusr1 = tokio::signal::unix::signal(
         tokio::signal::unix::SignalKind::user_defined1(),
     )?;
+    // SIGUSR2 = a car command was accepted. Wake the next tick so the
+    // confirmation file is read now. Unlike SIGUSR1 this does not force
+    // every category, and it does not wake a car on its own.
+    let mut sigusr2 = tokio::signal::unix::signal(
+        tokio::signal::unix::SignalKind::user_defined2(),
+    )?;
 
     // Deadline for the next tick. The inter-tick wait is a select branch
     // (not a sleep inside a branch body), so IPC action requests and
@@ -512,6 +518,10 @@ async fn main() -> Result<()> {
                 // controller first and only runs a full poll when that
                 // says the car is awake.
                 force_full_poll = true;
+                next_tick_at = tokio::time::Instant::now();
+            }
+            _ = sigusr2.recv() => {
+                info!("SIGUSR2 received — confirm the last command");
                 next_tick_at = tokio::time::Instant::now();
             }
             Some(req) = action_rx.recv() => {
@@ -586,10 +596,119 @@ async fn main() -> Result<()> {
                         .await;
                     }
                 }
-                next_tick_at = tokio::time::Instant::now() + sleep;
+                next_tick_at = tokio::time::Instant::now()
+                    + sentryusb_shell::command_followup::sooner(
+                        sleep,
+                        sentryusb_shell::command_followup::load(std::path::Path::new(
+                            sentryusb_shell::command_followup::PATH,
+                        )),
+                        sentryusb_shell::command_followup::unix_now(),
+                    );
             }
         }
     }
+}
+
+/// One targeted read for a command that was just accepted.
+///
+/// Parked climate, sentry and the charge port otherwise wait for the
+/// three-minute refresh, and the old "poll now" signal was dropped when the
+/// body controller had not yet said the car was awake. The read uses the
+/// session the command already woke. A miss is tried again at 2s, 5s and
+/// 10s, then the normal interval resumes.
+async fn confirm_command(
+    session: &sentryusb_tesla_ble::manager::PersistentSession,
+    conn: &Connection,
+    schedule: &mut Schedule,
+    last_sentry_mode: &mut Option<TimedReading<sample::SentryMode>>,
+    held_radio: &mut bool,
+) {
+    use sentryusb_shell::command_followup::{self, Category};
+    let path = std::path::Path::new(command_followup::PATH);
+    let Some(follow) = command_followup::load(path) else { return };
+    let now = command_followup::unix_now();
+    if follow.expired(now) {
+        command_followup::clear(path);
+        return;
+    }
+    if !follow.due(now) { return }
+    if !*held_radio {
+        match lock::try_acquire(OWNER) {
+            Ok(true) => *held_radio = true,
+            _ => {
+                info!("command follow-up waiting: the radio is busy");
+                return;
+            }
+        }
+    }
+    let matched = match follow.category {
+        Category::Climate => match sample_ble::sample_climate_ble(session).await {
+            Ok(read) => {
+                let matched = match follow.expect {
+                    command_followup::Expect::Temp(_) => follow.matches_temp(read.driver_temp_setting_c),
+                    _ => follow.matches_flag(read.hvac_on),
+                };
+                persist(conn, Sample {
+                    ts: sample::now_secs(),
+                    source: "state".into(),
+                    interior_temp_c: read.interior_temp_c,
+                    exterior_temp_c: read.exterior_temp_c,
+                    hvac_on: read.hvac_on,
+                    driver_temp_setting_c: read.driver_temp_setting_c,
+                    min_avail_temp_c: read.min_avail_temp_c,
+                    max_avail_temp_c: read.max_avail_temp_c,
+                    ..Sample::default()
+                });
+                matched
+            }
+            Err(e) => {
+                warn!("command follow-up climate read failed: {e:#}");
+                false
+            }
+        },
+        Category::Sentry => match sample_ble::sample_closures_ble(session).await {
+            Ok(read) => {
+                if let Some(mode) = read.sentry_mode {
+                    *last_sentry_mode = Some(TimedReading::now(mode));
+                }
+                follow.matches_flag(read.sentry_mode.map(|mode| mode.is_on()))
+            }
+            Err(e) => {
+                warn!("command follow-up sentry read failed: {e:#}");
+                false
+            }
+        },
+        Category::Port => match sample_ble::sample_charge_ble(session).await {
+            Ok(read) => {
+                let open = read.detail.charge_port_door_open;
+                persist(conn, Sample {
+                    ts: sample::now_secs(),
+                    source: "state".into(),
+                    charge_port_door_open: open,
+                    battery_pct: read.battery_pct,
+                    ..Sample::default()
+                });
+                follow.matches_flag(open)
+            }
+            Err(e) => {
+                warn!("command follow-up charge port read failed: {e:#}");
+                false
+            }
+        },
+    };
+    match follow.after_read(matched) {
+        Some(next) => { let _ = command_followup::save(path, next); }
+        None => command_followup::clear(path),
+    }
+    if matched {
+        let at = Instant::now();
+        match follow.category {
+            Category::Climate => schedule.next_climate = at + CLIMATE_INTERVAL,
+            Category::Sentry => schedule.next_closures = at + CLOSURES_INTERVAL,
+            Category::Port => schedule.next_charge = at + CHARGE_INTERVAL,
+        }
+    }
+    info!("command follow-up: {} matched={matched}", follow.category.as_str());
 }
 
 /// Whether the gate may drop to sleep-permitting (Quiet) polling.
@@ -784,6 +903,11 @@ async fn tick(
         .as_ref()
         .expect("ensure_session_for set it on success")
         .session;
+
+    // A command that just succeeded asks for its own category a few times.
+    // This does not change the 60s or 3min schedules, and it does not run
+    // unless that file is present. The command already woke the car.
+    confirm_command(session, conn, schedule, last_sentry_mode, held_radio).await;
 
     let observation = usb_watch::observe();
     let car_truly_asleep = observation == CarState::Asleep;
