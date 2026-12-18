@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { OpenInNewIcon, VideocamIcon } from "@/components/icons"
 import ClipPlayer from "@/components/viewer/ClipPlayer"
 import ClipsPanel from "@/components/viewer/ClipsPanel"
@@ -35,6 +35,7 @@ export default function Viewer() {
   const [selectedClip, setSelectedClip] = useState<ClipEntry | null>(null)
   const [panelOpen, setPanelOpen] = useState(true)
   const [metric, setMetric] = useState(false)
+  const autoOpened = useRef<string | null>(null)
 
   // Archiving shares the Pi's Wi-Fi with the video; warn while it runs.
   // Hiding the notice lasts until that archive finishes.
@@ -99,6 +100,14 @@ export default function Viewer() {
     setCategory(next)
     setSelectedClip(null)
   }
+
+  useEffect(() => {
+    if (loading || selectedClip || autoOpened.current) return
+    const first = groups.find((g) => g.name === category)?.clips[0]
+    if (!first) return
+    autoOpened.current = category
+    void selectClip(first)
+  })
 
   async function selectClip(clip: ClipEntry) {
     let chosen = clip

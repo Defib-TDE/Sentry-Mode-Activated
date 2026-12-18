@@ -4,15 +4,14 @@ import type { SetupFormData } from "@/lib/setup/types"
 export type UnitKey = "TEMPERATURE_UNIT" | "DRIVE_MAP_UNIT" | "PRESSURE_UNIT" | "SYSTEM_TEMPERATURE_UNIT"
 
 /**
- * Each unit as the app shows it, with lib/units.ts's defaults: an unset
- * distance or pressure follows the temperature system, and an unset Pi
- * temperature follows the temperature.
+ * Each unit as the app shows it. Unset distance is miles. Unset pressure
+ * follows the temperature, and an unset Pi temperature follows the temperature.
  */
 export function resolvedUnits(data: SetupFormData): Record<UnitKey, string> {
   const fahrenheit = data.TEMPERATURE_UNIT === "F"
   return {
     TEMPERATURE_UNIT: fahrenheit ? "F" : "C",
-    DRIVE_MAP_UNIT: data.DRIVE_MAP_UNIT ? (data.DRIVE_MAP_UNIT === "km" ? "km" : "mi") : fahrenheit ? "mi" : "km",
+    DRIVE_MAP_UNIT: data.DRIVE_MAP_UNIT ? (data.DRIVE_MAP_UNIT === "km" ? "km" : "mi") : "mi",
     PRESSURE_UNIT: data.PRESSURE_UNIT ? (data.PRESSURE_UNIT === "bar" ? "bar" : "psi") : fahrenheit ? "psi" : "bar",
     SYSTEM_TEMPERATURE_UNIT: data.SYSTEM_TEMPERATURE_UNIT ? (data.SYSTEM_TEMPERATURE_UNIT === "F" ? "F" : "C") : fahrenheit ? "F" : "C",
   }

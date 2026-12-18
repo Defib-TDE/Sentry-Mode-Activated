@@ -26,6 +26,7 @@ mod lock;
 mod sample;
 mod sample_ble;
 mod usb_watch;
+mod vehicle_body;
 
 use std::time::{Duration, Instant};
 
@@ -400,6 +401,9 @@ async fn main() -> Result<()> {
     // drops to sleep-safe body-controller polling. Reset by any non-Park
     // shift or a user_presence flip back to PRESENT.
     let mut parked_polls: u32 = 0;
+    // Set by Poll now. Cleared inside the tick after the body controller
+    // decides whether a full poll is safe.
+    let mut force_full_poll = false;
     // Consecutive `state drive` replies the car refused as too large or
     // that failed to decode. See `parked_for_gate`.
     let mut unreadable_drive_polls: u32 = 0;
@@ -499,26 +503,12 @@ async fn main() -> Result<()> {
                 return Ok(());
             }
             _ = sigusr1.recv() => {
-                info!("SIGUSR1 received — forcing a full state poll on next tick (all sub-samplers due immediately)");
-                let now = Instant::now();
-                // Force every sub-sampler due now — no charge stagger, no
-                // fast-retry gating. "Poll now" should return a full fresh
-                // read in one cycle, not a battery field stale by 30s.
-                schedule = Schedule::new(now);
-                schedule.next_drive = now;
-                schedule.next_climate = now;
-                schedule.next_charge = now;
-                schedule.next_closures = now;
-                schedule.next_tires = now;
-                last_parked_awake_refresh = None;
-                last_parked_awake_tpms_refresh = None;
-                // Reset parked_polls so the phase flips to Active even
-                // from parked-confirmed Quiet (else we'd only fire a
-                // body_controller call). Next Park observation re-ticks it.
-                parked_polls = 0;
-                unreadable_drive_polls = 0;
-                // Fire the tick now rather than waiting out the current
-                // inter-tick sleep (up to 30s in Quiet).
+                info!("SIGUSR1 received — poll now, VCSEC only unless the car is already awake");
+                // Do not clear parked_polls here. That used to force Active
+                // and wake a sleeping car. The next tick reads the body
+                // controller first and only runs a full poll when that
+                // says the car is awake.
+                force_full_poll = true;
                 next_tick_at = tokio::time::Instant::now();
             }
             Some(req) = action_rx.recv() => {
@@ -554,6 +544,7 @@ async fn main() -> Result<()> {
                     &mut next_nudge_due_at,
                     &mut nudge_retry_count,
                     &mut last_nudge_notification_at,
+                    &mut force_full_poll,
                 ).await;
                 // Keep-Accessory-Power automation runs after each tick
                 // with the freshly-updated signals. Best-effort; gated
@@ -703,6 +694,7 @@ async fn tick(
     next_nudge_due_at: &mut Option<Instant>,
     nudge_retry_count: &mut u32,
     last_nudge_notification_at: &mut Option<Instant>,
+    force_full_poll: &mut bool,
 ) -> (Duration, Option<BleConfig>) {
     let cfg = match BleConfig::load() {
         Ok(c) => c,
@@ -814,6 +806,24 @@ async fn tick(
     // charging, running sentry, or being held awake for an archive — those
     // keep it awake, and quieting would leave battery_pct/sentry stale or
     // break the copy.
+    if *force_full_poll && !should_enter_quiet(
+        car_truly_asleep,
+        parked_confirmed,
+        actively_charging,
+        sentry_on,
+        keep_awake_active,
+    ) {
+        *force_full_poll = false;
+        let now = Instant::now();
+        *schedule = Schedule::new(now);
+        schedule.next_drive = now;
+        schedule.next_climate = now;
+        schedule.next_charge = now;
+        schedule.next_closures = now;
+        schedule.next_tires = now;
+        info!("poll now: car is already awake, reading the full state");
+    }
+
     let in_quiet_mode = should_enter_quiet(
         car_truly_asleep,
         parked_confirmed,
@@ -921,6 +931,14 @@ async fn tick(
                     Ok(bc) => {
                         let p = bc.user_presence;
                         let awake = bc.awake;
+                        vehicle_body::note(vehicle_body::BodyView {
+                            ts: bc.sample.ts,
+                            locked: bc.locked,
+                            door_open: bc.door_open,
+                            frunk_open: bc.frunk_open,
+                            trunk_open: bc.trunk_open,
+                            ..Default::default()
+                        });
                         persist(conn, bc.sample);
                         (p, awake)
                     }
@@ -931,6 +949,26 @@ async fn tick(
                         (*last_user_presence, None)
                     }
                 };
+
+            if *force_full_poll {
+                *force_full_poll = false;
+                if bc_awake == Some(true) {
+                    info!("poll now: body controller says awake, running a full poll");
+                    *parked_polls = 0;
+                    *unreadable_drive_polls = 0;
+                    let now = Instant::now();
+                    *schedule = Schedule::new(now);
+                    schedule.next_drive = now;
+                    schedule.next_climate = now;
+                    schedule.next_charge = now;
+                    schedule.next_closures = now;
+                    schedule.next_tires = now;
+                    *last_parked_awake_refresh = None;
+                    *last_parked_awake_tpms_refresh = None;
+                } else {
+                    info!("poll now: car is not confirmed awake, stayed on the body controller");
+                }
+            }
 
             // Driver-got-back-in: user_presence NOT_PRESENT → PRESENT.
             // Promote to Active immediately (short Duration → state poll
@@ -1080,6 +1118,7 @@ async fn tick(
                                 if let Some(cs) = c.charging_state {
                                     *last_charging_state = Some(TimedReading::now(cs));
                                 }
+                                note_charge(refresh.ts, c.battery_pct, c.charging_state);
                                 any_ok = true;
                             }
                             Err(e) => warn!("parked-awake charge refresh failed: {e:#}"),
@@ -1097,6 +1136,7 @@ async fn tick(
                                 if let Some(sm) = c.sentry_mode {
                                     *last_sentry_mode = Some(TimedReading::now(sm));
                                 }
+                                note_closures(&c);
                             }
                             Err(e) => warn!("parked-awake closures refresh failed: {e:#}"),
                         }
@@ -1121,6 +1161,7 @@ async fn tick(
                                 refresh.tire_fr_seen_ts = t.tire_fr_seen_ts;
                                 refresh.tire_rl_seen_ts = t.tire_rl_seen_ts;
                                 refresh.tire_rr_seen_ts = t.tire_rr_seen_ts;
+                                note_tires(refresh.ts, t.tire_fl_psi, t.tire_fr_psi, t.tire_rl_psi, t.tire_rr_psi);
                                 any_ok = true;
                             }
                             Err(e) => warn!("parked-awake tires refresh failed: {e:#}"),
@@ -1409,6 +1450,7 @@ async fn tick(
                     if let Some(cs) = c.charging_state {
                         *last_charging_state = Some(TimedReading::now(cs));
                     }
+                    note_charge(sample.ts, c.battery_pct, c.charging_state);
                     true
                 }
                 Err(e) => {
@@ -1441,6 +1483,7 @@ async fn tick(
                     if let Some(sm) = c.sentry_mode {
                         *last_sentry_mode = Some(TimedReading::now(sm));
                     }
+                    note_closures(&c);
                     true
                 }
                 Err(e) => {
@@ -1468,6 +1511,7 @@ async fn tick(
                     sample.tire_fr_seen_ts = t.tire_fr_seen_ts;
                     sample.tire_rl_seen_ts = t.tire_rl_seen_ts;
                     sample.tire_rr_seen_ts = t.tire_rr_seen_ts;
+                    note_tires(sample.ts, t.tire_fl_psi, t.tire_fr_psi, t.tire_rl_psi, t.tire_rr_psi);
                     true
                 }
                 Err(e) => {
@@ -1751,6 +1795,51 @@ fn try_sync_clock(meta: sample::ResponseMeta) {
     {
         clock_sync::maybe_set_clock_from_vehicle(vehicle_ts_ms, started);
     }
+}
+
+fn note_charge(ts: i64, pct: Option<f64>, state: Option<sample::ChargingState>) {
+    let battery_pct = if matches!(state, Some(sample::ChargingState::Complete)) {
+        Some(pct.unwrap_or(100.0))
+    } else {
+        pct
+    };
+    vehicle_body::note(vehicle_body::BodyView {
+        ts,
+        battery_pct,
+        charging: state.map(|s| s.is_active_charging()),
+        ..Default::default()
+    });
+}
+
+fn note_closures(c: &sample::ClosuresResult) {
+    let d = &c.detail;
+    vehicle_body::note(vehicle_body::BodyView {
+        ts: sample::now_secs(),
+        locked: d.locked,
+        door_open: vehicle_body::any_open(&[
+            d.door_driver_front_open,
+            d.door_driver_rear_open,
+            d.door_passenger_front_open,
+            d.door_passenger_rear_open,
+        ]),
+        window_open: vehicle_body::any_open(&[
+            d.window_driver_front_open,
+            d.window_passenger_front_open,
+            d.window_driver_rear_open,
+            d.window_passenger_rear_open,
+        ]),
+        frunk_open: d.frunk_open,
+        trunk_open: d.trunk_open,
+        ..Default::default()
+    });
+}
+
+fn note_tires(ts: i64, fl: Option<f64>, fr: Option<f64>, rl: Option<f64>, rr: Option<f64>) {
+    vehicle_body::note(vehicle_body::BodyView {
+        ts,
+        tires: [fl, fr, rl, rr],
+        ..Default::default()
+    });
 }
 
 fn persist(conn: &Connection, sample: Sample) {

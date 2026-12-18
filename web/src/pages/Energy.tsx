@@ -15,6 +15,7 @@ export interface EnergyReport {
   now?: { battery_pct?: number | null; range_mi?: number | null; energy_kwh_est?: number | null; odometer_mi?: number | null }
   today?: { drive_kwh?: number; parked_kwh?: number; charge_kwh?: number; miles?: number; wh_mi?: number | null }
   drain?: Array<{ state: string; key: string; hours?: number; kwh?: number; avg_w?: number | null }>
+  flags?: Array<{ kind: string; ts: number; drop_mi?: number }>
   daily?: Array<{ day: string; drive_kwh: number; miles: number; rec_kwh: number; idle_kwh: number; charge_kwh: number }>
   drives?: Array<DriveRow>
   charges?: Array<ChargeRow>
@@ -93,8 +94,9 @@ export function EnergyView({ data, error }: { data: EnergyReport | null; error: 
         <Stat label="Parked drain" value={lastParked?.avg_w != null ? `${lastParked.avg_w} W` : "—"} sub={lastParked ? `${num(lastParked.kwh)} kWh over ${num(lastParked.hours)} h` : "No parked period yet"} />
         <Stat label="Last charge" value={lastCharge?.kwh != null ? `${num(lastCharge.kwh)} kWh` : "—"} sub={lastCharge ? when(lastCharge.start) : undefined} />
         <Stat label="Sentry / recording" value={drainValue(data, "rec")} sub="while the car was writing" />
-        <Stat label="Awake, not recording" value={drainValue(data, "awake")} sub="Pi powered, dashcam idle" />
+        <Stat label="Not recording" value={drainValue(data, "idle")} sub="Awake, dashcam quiet" />
       </div>
+      <DrainNotes data={data} />
 
       <div className="grid gap-3 xl:grid-cols-2">
         <Panel title="Battery and rated range" hint="Downsampled from telemetry">
@@ -205,8 +207,25 @@ export function EnergyView({ data, error }: { data: EnergyReport | null; error: 
   )
 }
 
+function DrainNotes({ data }: { data: EnergyReport }) {
+  const extra = (data.drain ?? []).filter((row) => (row.key === "climate" || row.key === "asleep") && (row.kwh ?? 0) > 0)
+  const flags = data.flags ?? []
+  if (extra.length === 0 && flags.length === 0) return null
+  return (
+    <div className="glass-card flex flex-wrap gap-2 px-4 py-3 text-sm text-slate-300">
+      {extra.map((row) => (
+        <span key={row.key} className="rounded-full bg-white/5 px-3 py-1">
+          {row.state} {num(row.kwh)} kWh{row.avg_w != null ? ` · ${row.avg_w} W` : ""}
+        </span>
+      ))}
+      {flags.length > 0 && <span className="text-slate-400">A single parked range drop looked too large to count.</span>}
+    </div>
+  )
+}
+
 function drainValue(data: EnergyReport, key: string): string {
   const row = data.drain?.find((d) => d.key === key)
+    ?? (key === "idle" ? data.drain?.find((d) => d.key === "awake") : undefined)
   if (!row) return "—"
   return `${num(row.kwh)} kWh`
 }

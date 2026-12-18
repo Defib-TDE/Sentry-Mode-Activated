@@ -63,11 +63,13 @@ impl Default for Sample {
 }
 
 /// A BLE log sighting. `cam_age_s` is how long ago the car wrote the drive;
-/// `None` means the log said the camera had never written.
-#[derive(Clone, Copy, Debug)]
+/// `None` means the log said the camera had never written. `awake` is the
+/// `car=` token: true awake, false asleep, absent when the line has none.
+#[derive(Clone, Copy, Debug, Default)]
 pub struct BleSight {
     pub ts: i64,
     pub cam_age_s: Option<i64>,
+    pub awake: Option<bool>,
 }
 
 /// Build the energy report. Fails closed (no partial totals) when the
@@ -104,8 +106,8 @@ pub fn compute(
         v.sort_by_key(|b| b.ts);
         v
     };
-    let (parked, drain, mut daily, mut timeline) =
-        parked(&range, &drives, &charges, &ble_sorted, k);
+    let (parked, drain, mut daily, mut timeline, flags) =
+        parked(&ordered, &range, &odo, &drives, &charges, &ble_sorted, k);
     for d in &drives {
         if let Some(kwh) = d.kwh {
             add_daily(&mut daily, d.start, d.end, "drive_kwh", kwh);
@@ -195,6 +197,7 @@ pub fn compute(
             "wh_mi": today_wh,
         },
         "drain": drain,
+        "flags": flags,
         "daily": days.into_iter().map(|(day, d)| json!({
             "day": day,
             "drive_kwh": round_n(d.drive_kwh, 2),
@@ -488,8 +491,13 @@ fn drives(
     out
 }
 
+const MIN_WATT_HOURS: f64 = 5.0 / 60.0;
+const SUSPECT_DROP_MI: f64 = 0.5;
+
 fn parked(
+    samples: &[Sample],
     range: &[(i64, f64, Option<f64>)],
+    odo: &[(i64, f64)],
     drives: &[Drive],
     charges: &[Charge],
     ble: &[BleSight],
@@ -499,15 +507,23 @@ fn parked(
     Vec<Value>,
     std::collections::BTreeMap<String, Day>,
     Vec<(i64, i64, &'static str)>,
+    Vec<Value>,
 ) {
     let busy: Vec<(i64, i64)> = drives
         .iter()
         .map(|d| (d.start, d.end))
         .chain(charges.iter().map(|c| (c.start, c.end + 900)))
         .collect();
-    let mut by = [("rec", 0.0, 0.0), ("awake", 0.0, 0.0), ("off", 0.0, 0.0)];
+    let mut by = [
+        ("rec", 0.0, 0.0),
+        ("climate", 0.0, 0.0),
+        ("idle", 0.0, 0.0),
+        ("asleep", 0.0, 0.0),
+        ("off", 0.0, 0.0),
+    ];
     let mut daily = std::collections::BTreeMap::new();
     let mut timeline = Vec::new();
+    let mut flags = Vec::new();
     let mut periods: Vec<Parked> = Vec::new();
     let mut cur: Option<Parked> = None;
     for w in range.windows(2) {
@@ -522,23 +538,37 @@ fn parked(
             }
             continue;
         }
-        let drop = (a.1 - b.1) * k;
-        let class = if dt > OFF_GAP_S {
-            "off"
-        } else {
-            match ble_at(ble, (a.0 + b.0) / 2) {
-                Some(age) if age <= REC_AGE_S => "rec",
-                _ => "awake",
+        let mid = (a.0 + b.0) / 2;
+        // A moving odometer is driving, even a short sliver the drive list skips.
+        if odo_rose(odo, a.0, b.0) {
+            if let Some(p) = cur.take() {
+                periods.push(p);
             }
-        };
+            let drop = ((a.1 - b.1) * k).max(0.0);
+            add_daily(&mut daily, a.0, b.0, "drive_kwh", drop);
+            push_span(&mut timeline, a.0, b.0, "drive");
+            continue;
+        }
+        let suspect = a.1 - b.1 > SUSPECT_DROP_MI;
+        if suspect {
+            flags.push(json!({
+                "kind": "range_drop",
+                "ts": a.0,
+                "drop_mi": round_n(a.1 - b.1, 2),
+            }));
+        }
+        let drop = if suspect { 0.0 } else { ((a.1 - b.1) * k).max(0.0) };
+        let sight = ble_near(ble, mid);
+        let class = classify_parked(
+            dt,
+            sight.and_then(|s| s.cam_age_s),
+            sight.and_then(|s| s.awake),
+            hvac_on_between(samples, a.0, b.0),
+        );
         let slot = by.iter_mut().find(|s| s.0 == class).unwrap();
         slot.1 += dt as f64 / 3600.0;
         slot.2 += drop;
-        let key = if class == "rec" {
-            "rec_kwh"
-        } else {
-            "idle_kwh"
-        };
+        let key = if class == "rec" { "rec_kwh" } else { "idle_kwh" };
         add_daily(&mut daily, a.0, b.0, key, drop);
         push_span(&mut timeline, a.0, b.0, class);
         let period = cur.get_or_insert(Parked {
@@ -555,7 +585,7 @@ fn parked(
         if class == "rec" {
             period.rec_h += dt as f64 / 3600.0;
         }
-        if class == "off" {
+        if class == "off" || class == "asleep" {
             period.off_h += dt as f64 / 3600.0;
         }
     }
@@ -564,43 +594,72 @@ fn parked(
     }
     for p in &mut periods {
         p.hours = (p.end - p.start) as f64 / 3600.0;
-        p.avg_w = (p.hours > 0.0).then(|| (p.kwh * 1000.0 / p.hours).round() as i64);
+        p.avg_w = watts(p.kwh, p.hours);
     }
     periods.retain(|p| p.hours >= 0.25);
     let names = [
         ("rec", "Sentry / recording"),
-        ("awake", "Awake, not recording"),
+        ("climate", "Climate on"),
+        ("idle", "Not recording"),
+        ("asleep", "Asleep"),
         ("off", "Asleep (Pi unpowered)"),
     ];
     let drain = by
         .iter()
         .map(|(key, hours, kwh)| {
-            let name = names
-                .iter()
-                .find(|n| n.0 == *key)
-                .map(|n| n.1)
-                .unwrap_or(key);
+            let name = names.iter().find(|n| n.0 == *key).map(|n| n.1).unwrap_or(key);
             json!({
                 "state": name, "key": key,
                 "hours": round_n(*hours, 1), "kwh": round_n(*kwh, 2),
-                "avg_w": (*hours > 0.2).then(|| (*kwh * 1000.0 / *hours).round() as i64),
+                "avg_w": watts(*kwh, *hours),
             })
         })
         .collect();
-    (periods, drain, daily, timeline)
+    (periods, drain, daily, timeline, flags)
+}
+
+/// Parked time is never called awake just because the dashcam was quiet.
+fn classify_parked(dt: i64, cam_age: Option<i64>, car_awake: Option<bool>, hvac: bool) -> &'static str {
+    if dt > OFF_GAP_S {
+        return "off";
+    }
+    if hvac {
+        return "climate";
+    }
+    if cam_age.is_some_and(|age| age >= 0 && age <= REC_AGE_S) {
+        return "rec";
+    }
+    if car_awake == Some(false) {
+        return "asleep";
+    }
+    "idle"
+}
+
+fn watts(kwh: f64, hours: f64) -> Option<i64> {
+    (hours >= MIN_WATT_HOURS && kwh > 0.0).then(|| (kwh * 1000.0 / hours).round() as i64)
 }
 
 fn overlaps(busy: &[(i64, i64)], a: i64, b: i64) -> bool {
     busy.iter().any(|(s, e)| *e >= a && *s <= b)
 }
 
-fn ble_at(ble: &[BleSight], t: i64) -> Option<i64> {
+fn ble_near(ble: &[BleSight], t: i64) -> Option<&BleSight> {
     let i = ble.partition_point(|s| s.ts <= t);
     let s = ble.get(i.checked_sub(1)?)?;
-    if t - s.ts > 180 {
-        return None;
+    (t - s.ts <= 180).then_some(s)
+}
+
+fn hvac_on_between(samples: &[Sample], t0: i64, t1: i64) -> bool {
+    samples.iter().any(|s| s.ts >= t0 && s.ts <= t1 && s.hvac_on == Some(1))
+}
+
+fn odo_rose(odo: &[(i64, f64)], t0: i64, t1: i64) -> bool {
+    let before = odo.iter().rev().find(|p| p.0 <= t0).map(|p| p.1);
+    let after = odo.iter().rev().find(|p| p.0 <= t1 && p.0 > t0).map(|p| p.1);
+    match (before, after) {
+        (Some(a), Some(b)) => b > a + 0.004,
+        _ => false,
     }
-    s.cam_age_s
 }
 
 fn range_before(
@@ -764,7 +823,17 @@ pub fn parse_ble_line(line: &str) -> Option<BleSight> {
         }
         v.parse::<i64>().ok().map(Some)
     })?;
-    Some(BleSight { ts, cam_age_s: age })
+    let mut awake = None;
+    for tok in after.split_whitespace() {
+        if let Some(v) = tok.strip_prefix("car=") {
+            awake = match v {
+                "Awake" | "awake" => Some(true),
+                "Asleep" | "asleep" | "Sleep" | "sleep" => Some(false),
+                _ => None,
+            };
+        }
+    }
+    Some(BleSight { ts, cam_age_s: age, awake })
 }
 
 /// `diag_log` writes the Pi's local time with `%Z` (`EDT`, `MDT`). A numeric
@@ -891,6 +960,7 @@ mod tests {
         let ble = [BleSight {
             ts: 1_700_000_000 + 120,
             cam_age_s: Some(30),
+            awake: Some(true),
         }];
         let report = compute(&samples, &ble, 1_700_000_000 + 2000, None).unwrap();
         let drain = report["drain"].as_array().unwrap();
@@ -912,16 +982,69 @@ mod tests {
         let line = "[2026-12-18 01:02:03 -0500] car=Awake cam_age=45s shift=P";
         let sight = parse_ble_line(line).unwrap();
         assert_eq!(sight.cam_age_s, Some(45));
-        assert!(
-            parse_ble_line("[2026-12-18 01:02:03 -0500] car=Asleep cam_age=<never>s")
-                .unwrap()
-                .cam_age_s
-                .is_none()
-        );
+        assert_eq!(sight.awake, Some(true));
+        let asleep = parse_ble_line("[2026-12-18 01:02:03 -0500] car=Asleep cam_age=<never>s").unwrap();
+        assert!(asleep.cam_age_s.is_none());
+        assert_eq!(asleep.awake, Some(false));
         // diag_log writes a zone name (`%Z`), not a numeric offset.
         let named = parse_ble_line("[2026-12-18 01:02:03 MDT] car=Awake cam_age=45s state_age=12s").unwrap();
         assert_eq!(named.cam_age_s, Some(45));
         let naive = chrono::NaiveDateTime::parse_from_str("2026-12-18 01:02:03", "%Y-%m-%d %H:%M:%S").unwrap();
         assert_eq!(named.ts, chrono::Local.from_local_datetime(&naive).earliest().unwrap().timestamp());
+    }
+
+    fn drain_of<'a>(report: &'a Value, key: &str) -> &'a Value {
+        report["drain"].as_array().unwrap().iter().find(|d| d["key"] == key).unwrap()
+    }
+
+    #[test]
+    fn heating_while_the_log_says_asleep_is_climate_not_awake() {
+        let mut samples = Vec::new();
+        for i in 0..12 {
+            let mut s = row(1_700_000_000 + i * 60, 200.0 - i as f64 * 0.05, 70.0, 10.0);
+            if (2..8).contains(&i) {
+                s.hvac_on = Some(1);
+            }
+            samples.push(s);
+        }
+        let ble = [BleSight {
+            ts: 1_700_000_000 + 4 * 60,
+            cam_age_s: None,
+            awake: Some(false),
+        }];
+        let report = compute(&samples, &ble, 1_700_000_000 + 11 * 60, None).unwrap();
+        assert!(drain_of(&report, "climate")["kwh"].as_f64().unwrap() > 0.0);
+        assert!(drain_of(&report, "idle")["hours"].as_f64().unwrap() == 0.0 || report["timeline"].as_array().unwrap().iter().all(|row| row[2] != "awake"));
+        assert_eq!(classify_parked(60, None, Some(false), false), "asleep");
+        assert_eq!(classify_parked(60, None, Some(false), true), "climate");
+        assert_eq!(classify_parked(60, Some(10), Some(true), false), "rec");
+    }
+
+    #[test]
+    fn an_odometer_sliver_is_driving_not_parked_drain() {
+        let mut samples = Vec::new();
+        for i in 0..12 {
+            let odo = if i == 6 { 10.05 } else { 10.0 };
+            samples.push(row(1_700_000_000 + i * 60, 200.0, 70.0, odo));
+        }
+        let report = compute(&samples, &[], 1_700_000_000 + 11 * 60, None).unwrap();
+        let states: Vec<_> = report["timeline"].as_array().unwrap().iter().filter_map(|row| row[2].as_str()).collect();
+        assert!(states.contains(&"drive"), "{states:?}");
+        assert!(!report["drain"].as_array().unwrap().iter().any(|d| d["key"] == "awake"));
+    }
+
+    #[test]
+    fn a_one_sample_range_drop_is_flagged_and_a_short_slice_hides_watts() {
+        let mut samples = Vec::new();
+        for i in 0..12 {
+            let range = if i == 6 { 198.0 } else { 200.0 };
+            samples.push(row(1_700_000_000 + i * 30, range, 70.0, 10.0));
+        }
+        let report = compute(&samples, &[], 1_700_000_000 + 11 * 30, None).unwrap();
+        let flags = report["flags"].as_array().unwrap();
+        assert!(flags.iter().any(|f| f["kind"] == "range_drop"), "{flags:?}");
+        for row in report["drain"].as_array().unwrap() {
+            assert!(row["avg_w"].is_null(), "{row}");
+        }
     }
 }

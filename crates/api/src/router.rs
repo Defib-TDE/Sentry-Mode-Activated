@@ -131,6 +131,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/system/ble-adapters", get(crate::ble::ble_adapters))
         .route("/api/system/ble-adapter", post(crate::ble::ble_adapter_set))
         .route("/api/system/ble-force-poll", post(crate::ble::ble_force_poll))
+        .route("/api/system/ble-key-role", get(crate::ble::ble_key_role))
         .route("/api/system/speedtest", get(crate::system::speedtest))
         // The handler streams and caps the body itself.
         .route(

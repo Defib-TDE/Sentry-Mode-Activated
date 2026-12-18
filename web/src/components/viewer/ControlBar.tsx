@@ -27,7 +27,27 @@ const SCRUB_CHECK_MS = 50
 // A load that has not finished by now no longer holds up the next one.
 const SCRUB_PATIENCE_MS = 1500
 
-const iconButton = "rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-slate-100"
+const iconButton = "min-h-11 min-w-11 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-slate-100"
+
+function hourMarks(stamps: string[], durations: number[]) {
+  const hours: { label: string; index: number; global: number; next: number | null }[] = []
+  let global = 0
+  let prev = ""
+  stamps.forEach((stamp, index) => {
+    const key = stamp.slice(11, 13)
+    if (key && key !== prev) {
+      const hour = Number(key)
+      const label = Number.isFinite(hour)
+        ? hour === 0 ? "12 AM" : hour < 12 ? `${hour} AM` : hour === 12 ? "12 PM" : `${hour - 12} PM`
+        : key
+      hours.push({ label, index, global, next: null })
+      prev = key
+    }
+    global += durations[index] ?? 60
+  })
+  for (let i = 0; i < hours.length - 1; i++) hours[i].next = hours[i + 1].index
+  return hours
+}
 
 // Elapsed and total time. Only this redraws as the seconds pass. While the
 // timeline is dragged it shows the place under the pointer instead.
@@ -217,8 +237,30 @@ export default function ControlBar({
     />
   )
 
+  const hours = hourMarks(stamps, durations)
+  const hourRow = hours.length > 1 ? (
+    <div className="mb-1 flex gap-1 overflow-x-auto" role="tablist" aria-label="Hours">
+      {hours.map((hour) => {
+        const current = player.segment >= hour.index && (hour.next == null || player.segment < hour.next)
+        return (
+          <button
+            key={hour.index}
+            type="button"
+            role="tab"
+            aria-selected={current}
+            onClick={() => player.seekToGlobal(hour.global)}
+            className={cn("min-h-11 shrink-0 rounded-full px-3 text-xs font-medium", current ? "bg-blue-500/20 text-blue-300" : "text-slate-400 hover:bg-white/10")}
+          >
+            {hour.label}
+          </button>
+        )
+      })}
+    </div>
+  ) : null
+
   return (
     <div className="glass-card @container shrink-0 px-2 py-1">
+      {hourRow}
       {seekBar("@3xl:hidden")}
       <ClipClock clock={clock} stamp={stamp} scrub={scrubMoment} className="mb-1 @3xl:hidden" />
 

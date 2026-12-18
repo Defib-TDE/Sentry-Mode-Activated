@@ -57,11 +57,13 @@ interface ClipPlayerOptions {
   cameras: string[]
   /** Play every camera from the start, or only the lead camera. */
   startWithAll: boolean
+  /** Recent days are long. Start on the latest minute instead of midnight. */
+  startAtEnd?: boolean
   /** Called once as each next minute starts loading. */
   onNearEnd?: (nextSegment: number) => void
 }
 
-export function useClipPlayer({ clipSets, cameras, startWithAll, onNearEnd }: ClipPlayerOptions) {
+export function useClipPlayer({ clipSets, cameras, startWithAll, startAtEnd, onNearEnd }: ClipPlayerOptions) {
   const [clock] = useState(createPlaybackClock)
   // The camera the others follow: the front one, or failing that the first
   // camera this clip has.
@@ -70,7 +72,8 @@ export function useClipPlayer({ clipSets, cameras, startWithAll, onNearEnd }: Cl
     return present("front") ? "front" : cameras.find(present) ?? "front"
   }, [clipSets, cameras])
 
-  const [core, setCore] = useState<Core>({ segment: 0, slots: [0, null], front: 0, playing: false })
+  const startIndex = startAtEnd && clipSets.length > 1 ? clipSets.length - 1 : 0
+  const [core, setCore] = useState<Core>({ segment: startIndex, slots: [startIndex, null], front: 0, playing: false })
   const [speed, setSpeed] = useState(1)
   const [durations, setDurations] = useState<number[]>(() => estimateSegmentSeconds(clipSets.map((set) => set.timestamp)))
   const [active, setActive] = useState<ReadonlySet<string>>(() => new Set(startWithAll ? cameras : [leadCamera]))

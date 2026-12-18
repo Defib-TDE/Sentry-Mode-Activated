@@ -16,7 +16,7 @@ export type UnitState = {
 let state: UnitState = {
   tempF: false,
   systemTempF: false,
-  km: true,
+  km: false,
   pressureBar: true,
   tireBands: DEFAULT_TIRE_BANDS,
   loaded: false,
@@ -52,14 +52,15 @@ async function load() {
     const d = readActive(cfg.DRIVE_MAP_UNIT)
     const p = readActive(cfg.PRESSURE_UNIT)
     const bands = readActive(cfg[TIRE_BANDS_KEY])
-    // Temperature anchors any missing unit preferences.
+    // Temperature stays as configured. Distance is miles unless the
+    // distance setting, or a saved choice, says kilometres.
     const tempF = t != null ? t === "F" : state.tempF
-    const metric = !tempF
+    const metricTemp = !tempF
     set({
       tempF,
       systemTempF: s != null ? s === "F" : tempF,
-      km: d != null ? d === "km" : metric,
-      pressureBar: p != null ? p === "bar" : metric,
+      km: d != null ? d === "km" : false,
+      pressureBar: p != null ? p === "bar" : metricTemp,
       tireBands: parseTireBands(bands),
       loaded: true,
     })

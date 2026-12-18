@@ -122,7 +122,8 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
   const nearEnd = useRef<(next: number) => void>(() => {})
   const onNearEnd = useCallback((next: number) => nearEnd.current(next), [])
   const [startWithAll] = useState(startsWithAllCameras)
-  const player = useClipPlayer({ clipSets, cameras, startWithAll, onNearEnd })
+  const startAtEnd = !clip.event && clipSets.length > 2
+  const player = useClipPlayer({ clipSets, cameras, startWithAll, startAtEnd, onNearEnd })
   const { clock, segment, focused, setFocused, skip, seekToGlobal, durations, playing } = player
   const playerToggle = player.togglePlay
   const togglePlay = useCallback(() => {

@@ -112,15 +112,15 @@ pub struct Units {
 }
 
 impl Units {
-    /// Reads the choice from sentryusb.conf by the web UI's own rules
-    /// (web/src/lib/units.ts): temperature is Celsius unless it says `F`,
-    /// and an unset distance or pressure unit follows the temperature.
+    /// Reads the choice from sentryusb.conf. Temperature is Celsius unless
+    /// it says `F`. Distance is miles unless it says `km`. Pressure follows
+    /// the temperature when it is unset.
     pub fn from_config(config: &HashMap<String, String>) -> Self {
         let chosen = |key: &str| config.get(key).map(|value| value.trim()).filter(|value| !value.is_empty());
         let fahrenheit = chosen("TEMPERATURE_UNIT") == Some("F");
         Self {
             fahrenheit,
-            miles: chosen("DRIVE_MAP_UNIT").map_or(fahrenheit, |unit| unit != "km"),
+            miles: chosen("DRIVE_MAP_UNIT").map_or(true, |unit| unit != "km"),
             psi: chosen("PRESSURE_UNIT").map_or(fahrenheit, |unit| unit != "bar"),
         }
     }
@@ -657,8 +657,8 @@ mod tests {
         let config = |pairs: &[(&str, &str)]| -> HashMap<String, String> {
             pairs.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect()
         };
-        // Nothing chosen: metric.
-        assert_eq!(Units::from_config(&config(&[])), Units::default());
+        // Nothing chosen: Celsius and bar, miles for distance.
+        assert_eq!(Units::from_config(&config(&[])), Units { fahrenheit: false, miles: true, psi: false });
         // Fahrenheit alone brings miles and psi with it.
         assert_eq!(
             Units::from_config(&config(&[("TEMPERATURE_UNIT", "F")])),

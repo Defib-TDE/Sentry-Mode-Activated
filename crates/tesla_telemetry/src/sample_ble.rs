@@ -645,6 +645,21 @@ pub async fn sample_body_controller_ble(
         2 => Some(false),
         _ => None,
     };
+    let closures = resp.closure_statuses.as_ref();
+    let open = |state: i32| crate::vehicle_body::closure_open(state);
+    let (door_open, frunk_open, trunk_open) = match closures {
+        Some(c) => (
+            crate::vehicle_body::any_open(&[
+                open(c.front_driver_door),
+                open(c.front_passenger_door),
+                open(c.rear_driver_door),
+                open(c.rear_passenger_door),
+            ]),
+            open(c.front_trunk),
+            open(c.rear_trunk),
+        ),
+        None => (None, None, None),
+    };
 
     Ok(BodyControllerSample {
         sample: Sample {
@@ -654,6 +669,10 @@ pub async fn sample_body_controller_ble(
         },
         user_presence,
         awake,
+        locked: crate::vehicle_body::lock_is_locked(resp.vehicle_lock_state),
+        door_open,
+        frunk_open,
+        trunk_open,
     })
 }
 

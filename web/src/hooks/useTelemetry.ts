@@ -73,7 +73,7 @@ export function useTelemetry(
   }, [clipPath])
 
   const frameAtTime = useCallback((seconds: number): TelemetryFrame | null => {
-    if (!telemetry || !telemetry.frames.length) return null
+    if (!telemetry?.frames?.length) return null
     const frames = telemetry.frames
     if (seconds <= frames[0].t) return frames[0]
     if (seconds >= frames[frames.length - 1].t) return frames[frames.length - 1]

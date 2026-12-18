@@ -988,10 +988,49 @@ pub(crate) async fn latest_car_sample(s: &AppState) -> Option<serde_json::Value>
                 // Body-controller age distinguishes Quiet mode from total failure.
                 "body_controller_seconds_ago": body_controller_ts
                     .map(|t| (now - t).max(0)),
+                "body": read_body_file(),
             }))
         }
         None => Some(serde_json::json!({ "ts": null })),
     }
+}
+
+fn read_body_file() -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string("/mutable/sentryusb-body.txt").ok()?;
+    let mut locked = None;
+    let mut door = None;
+    let mut window = None;
+    let mut frunk = None;
+    let mut trunk = None;
+    let flag = |value: &str| match value { "1" => Some(true), "0" => Some(false), _ => None };
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else { continue };
+        match key {
+            "locked" => locked = flag(value),
+            "door" => door = flag(value),
+            "window" => window = flag(value),
+            "frunk" => frunk = flag(value),
+            "trunk" => trunk = flag(value),
+            _ => {}
+        }
+    }
+    Some(serde_json::json!({
+        "locked": locked,
+        "door_open": door,
+        "window_open": window,
+        "frunk_open": frunk,
+        "trunk_open": trunk,
+    }))
+}
+
+/// GET /api/system/ble-key-role. The role this Pi asked for when it paired.
+/// Empty when that was not recorded. This does not ask the car or re-pair.
+pub async fn ble_key_role() -> Json<serde_json::Value> {
+    let role = std::fs::read_to_string("/root/.sentryusb/ble-key-role")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s == "owner" || s == "driver");
+    Json(serde_json::json!({ "role": role }))
 }
 
 /// POST /api/system/ble-force-poll signals the sampler with SIGUSR1 for one

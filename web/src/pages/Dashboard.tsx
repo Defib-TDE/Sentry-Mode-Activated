@@ -915,14 +915,31 @@ function HeroCard({
           <div className="mt-1 text-sm text-slate-400">{rangeLabel}</div>
         </div>
       </div>
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
-        <HeroFact label="State" value={state} />
-        <HeroFact label="Car" value={awake} />
-        <HeroFact label="Sentry" value={recording ? "Recording" : "Quiet"} />
-        <HeroFact label="Last seen" value={seenLabel} />
-      </dl>
+      <div>
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+          <HeroFact label="State" value={state} />
+          <HeroFact label="Car" value={awake} />
+          <HeroFact label="Sentry" value={recording ? "Recording" : "Quiet"} />
+          <HeroFact label="Last seen" value={seenLabel} />
+        </dl>
+        {bodyLine(sample) && <p className="mt-3 text-sm text-slate-300">{bodyLine(sample)}</p>}
+      </div>
     </section>
   )
+}
+
+function bodyLine(sample: CarStatusSample | null): string | null {
+  const body = sample?.body
+  if (!body) return null
+  const parts: string[] = []
+  if (body.locked === true) parts.push("Locked")
+  else if (body.locked === false) parts.push("Unlocked")
+  if (body.door_open === true) parts.push("Door open")
+  else if (body.door_open === false) parts.push("Doors shut")
+  if (body.window_open === true) parts.push("Window open")
+  if (body.frunk_open) parts.push("Frunk open")
+  if (body.trunk_open) parts.push("Trunk open")
+  return parts.length ? parts.join(" · ") : null
 }
 
 function HeroFact({ label, value }: { label: string; value: string }) {

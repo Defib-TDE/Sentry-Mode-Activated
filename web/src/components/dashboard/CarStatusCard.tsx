@@ -53,6 +53,13 @@ export interface CarStatusSample {
   tire_rl_psi?: number | null
   tire_rr_psi?: number | null
   // Field ages can exceed the envelope age when one poll source fails.
+  body?: {
+    locked?: boolean | null
+    door_open?: boolean | null
+    window_open?: boolean | null
+    frunk_open?: boolean | null
+    trunk_open?: boolean | null
+  } | null
   field_secs_ago?: {
     battery_pct?: number | null
     interior_temp_c?: number | null

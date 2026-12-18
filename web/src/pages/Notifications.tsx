@@ -42,6 +42,7 @@ interface NotificationSettings {
   music_sync: boolean
   keep_accessory: boolean
   storage_repair: boolean
+  vehicle_alerts: boolean
 }
 
 interface HistoryResponse {
@@ -67,6 +68,7 @@ const NOTIFICATION_TYPES = [
   { key: "music_sync", label: "Music Sync", description: "When music files finish syncing to USB", icon: MusicNoteIcon },
   { key: "keep_accessory", label: "Keep Accessory", description: "When the Pi releases 12V accessory power at home and is about to go offline", icon: PowerIcon },
   { key: "storage_repair", label: "Storage Auto Repair", description: "When boot-time repair of dashcam storage succeeds, fails, or needs manual action", icon: BuildIcon },
+  { key: "vehicle_alerts", label: "Car alerts", description: "Unlocked, a door or window left open, a low or dropping tire, low battery, charge finished or stopped. Off until you turn it on.", icon: NotificationsIcon },
 ] as const
 
 function typeIcon(type: string) {

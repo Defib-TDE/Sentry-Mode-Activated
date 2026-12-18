@@ -414,6 +414,7 @@ async fn run_session_info() -> ExitCode {
 async fn run_pair(role: PairingRole) -> ExitCode {
     match try_via_ipc(role.pair_verb()).await {
         Ok(()) => {
+            remember_role(role);
             println!("OK");
             info!("add-key-request delivered via daemon IPC — tap your card on the console");
             return ExitCode::SUCCESS;
@@ -454,6 +455,7 @@ async fn run_pair(role: PairingRole) -> ExitCode {
     session.shutdown().await;
     match result {
         Ok(Ok(())) => {
+            remember_role(role);
             println!("OK");
             info!("add-key-request delivered via direct BLE — tap your card on the console");
             ExitCode::SUCCESS
@@ -467,6 +469,15 @@ async fn run_pair(role: PairingRole) -> ExitCode {
             ExitCode::from(3)
         }
     }
+}
+
+fn remember_role(role: PairingRole) {
+    let name = match role {
+        PairingRole::Owner => "owner",
+        PairingRole::Driver => "driver",
+    };
+    let _ = std::fs::create_dir_all("/root/.sentryusb");
+    let _ = std::fs::write("/root/.sentryusb/ble-key-role", name);
 }
 
 /// Send `session-info` over the daemon IPC socket and map the reply to
