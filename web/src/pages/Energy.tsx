@@ -9,6 +9,7 @@ export interface EnergyReport {
   ok?: boolean
   enabled?: boolean
   error?: string
+  refreshing?: boolean
   generated_at?: number
   samples?: number
   calibration?: { kwh_per_rated_mi?: number; source?: string; pack_kwh_est?: number | null }
@@ -51,7 +52,7 @@ function dayLabel(day: string): string {
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: "short", day: "numeric" })
 }
 
-export function EnergyView({ data, error }: { data: EnergyReport | null; error: string | null }) {
+export function EnergyView({ data, error, refreshing = false }: { data: EnergyReport | null; error: string | null; refreshing?: boolean }) {
   const [table, setTable] = useState<"drives" | "charging" | "parked" | "temp">("drives")
   if (!data && !error) {
     return <Page><p className="text-sm text-slate-500">Reading telemetry…</p></Page>
@@ -85,7 +86,7 @@ export function EnergyView({ data, error }: { data: EnergyReport | null; error: 
   const k = data.calibration?.kwh_per_rated_mi
 
   return (
-    <Page sub={data.calibration?.source}>
+    <Page sub={data.calibration?.source} asOf={data.generated_at} refreshing={refreshing || data.refreshing}>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Battery" value={data.now?.battery_pct != null ? `${num(data.now.battery_pct, 0)}%` : "—"} sub={data.now?.range_mi != null ? `${num(data.now.range_mi)} rated mi` : undefined} />
         <Stat label="Estimated left" value={data.now?.energy_kwh_est != null ? `${num(data.now.energy_kwh_est)} kWh` : "—"} sub={data.calibration?.pack_kwh_est != null ? `pack ~${num(data.calibration.pack_kwh_est)} kWh` : undefined} />
@@ -232,12 +233,16 @@ function drainValue(data: EnergyReport, key: string): string {
 
 const tipStyle = { background: "#0f172a", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, fontSize: 12 }
 
-function Page({ children, sub }: { children: React.ReactNode; sub?: string }) {
+function Page({ children, sub, asOf, refreshing }: { children: React.ReactNode; sub?: string; asOf?: number; refreshing?: boolean }) {
   return (
     <div className="space-y-3">
       <div>
         <h1 className="text-2xl font-bold text-slate-100">Energy</h1>
-        <p className="mt-0.5 text-sm text-slate-500">{sub || "Estimated from rated range. The car does not report pack kWh."}</p>
+        <p className="mt-0.5 text-sm text-slate-500">
+          {asOf ? `As of ${when(asOf)}. ` : ""}
+          {refreshing ? "Refreshing. " : ""}
+          {sub || "Estimated from rated range. The car does not report pack kWh."}
+        </p>
       </div>
       {children}
     </div>
@@ -266,20 +271,47 @@ function Table({ head, rows }: { head: string[]; rows: string[][] }) {
   )
 }
 
+const ENERGY_CACHE = "sentryusb-energy-report"
+let memoryReport: EnergyReport | null = null
+
+function readEnergyCache(): EnergyReport | null {
+  if (memoryReport?.ok) return memoryReport
+  try {
+    const parsed = JSON.parse(sessionStorage.getItem(ENERGY_CACHE) ?? "") as EnergyReport
+    return parsed?.ok ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function rememberEnergy(body: EnergyReport) {
+  if (!body.ok) return
+  memoryReport = body
+  try { sessionStorage.setItem(ENERGY_CACHE, JSON.stringify(body)) } catch { /* private mode */ }
+}
+
 export default function Energy() {
-  const [data, setData] = useState<EnergyReport | null>(null)
+  const [data, setData] = useState<EnergyReport | null>(() => readEnergyCache())
   const [error, setError] = useState<string | null>(null)
+  const [refreshing, setRefreshing] = useState(() => readEnergyCache() != null)
   useEffect(() => {
     let stop = false
     const load = () => {
+      if (!stop && data) setRefreshing(true)
       fetch("/api/energy", { cache: "no-store" })
         .then((res) => { if (!res.ok) throw new Error(`Could not load energy (${res.status})`); return res.json() })
-        .then((body: EnergyReport) => { if (!stop) { setData(body); setError(null) } })
-        .catch((e: unknown) => { if (!stop) setError(e instanceof Error ? e.message : "Could not load energy") })
+        .then((body: EnergyReport) => {
+          if (stop) return
+          if (body.ok) rememberEnergy(body)
+          setData(body)
+          setRefreshing(false)
+          setError(null)
+        })
+        .catch((e: unknown) => { if (!stop) { setRefreshing(false); setError(e instanceof Error ? e.message : "Could not load energy") } })
     }
     load()
     const id = window.setInterval(load, 60_000)
     return () => { stop = true; window.clearInterval(id) }
   }, [])
-  return <EnergyView data={data} error={error} />
+  return <EnergyView data={data} error={error} refreshing={refreshing} />
 }

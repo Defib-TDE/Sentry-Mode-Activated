@@ -405,15 +405,20 @@ export default function Dashboard() {
     const onCommand = () => {
       const pull = () => { void fetchCarStatusSample(); void fetchChargeStatus() }
       pull()
-      window.clearInterval(confirmTimer)
+      window.clearTimeout(confirmTimer)
       const started = Date.now()
-      confirmTimer = window.setInterval(() => {
-        if (Date.now() - started >= 30_000) {
-          window.clearInterval(confirmTimer)
-          return
-        }
-        pull()
-      }, 2_000)
+      const delays = [2_000, 5_000, 10_000, 20_000]
+      let step = 0
+      const arm = () => {
+        const wait = delays[Math.min(step, delays.length - 1)]
+        step += 1
+        confirmTimer = window.setTimeout(() => {
+          if (Date.now() - started >= 30_000) return
+          pull()
+          if (Date.now() - started < 30_000) arm()
+        }, wait)
+      }
+      arm()
     }
     window.addEventListener("sentryusb-command", onCommand)
 
@@ -450,7 +455,7 @@ export default function Dashboard() {
       clearInterval(chimeInterval)
       document.removeEventListener("visibilitychange", onVisible)
       window.removeEventListener("sentryusb-command", onCommand)
-      window.clearInterval(confirmTimer)
+      window.clearTimeout(confirmTimer)
       unsubscribeLive()
       unsubscribe()
     }
@@ -483,6 +488,20 @@ export default function Dashboard() {
 
   // Build banner stack — priority sorted (warn > update).
   const banners: BannerItem[] = []
+  if (bleHealth?.code === "repair_required") {
+    banners.push({
+      id: "ble-repair",
+      kind: "warn",
+      icon: <WifiIcon className="h-4 w-4" />,
+      title: bleHealth.label || "Re-pair required",
+      sub: bleHealth.guidance || "The car rejected this Pi's key.",
+      action: (
+        <Link to="/settings?area=car" className="action-chip action-chip--accent shrink-0">
+          Bluetooth <ChevronRightIcon className="h-3.5 w-3.5" />
+        </Link>
+      ),
+    })
+  }
   if (rtcWarning) {
     banners.push({
       id: "rtc",

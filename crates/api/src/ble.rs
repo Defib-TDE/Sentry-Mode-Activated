@@ -7,7 +7,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use sentryusb_ble_health::{
-    DEFAULT_HEALTH_PATH, HealthInput, HealthRecord, Severity, classify_health, read_at,
+    DEFAULT_HEALTH_PATH, HealthInput, HealthRecord, HealthStatus, Severity, classify_health, read_at,
 };
 
 use crate::router::AppState;
@@ -591,13 +591,22 @@ pub async fn ble_connected(
         last,
         health_record.is_some(),
     );
-    let health = classify_health(&HealthInput {
+    let mut health = classify_health(&HealthInput {
         record: health_record,
         last_authenticated_success_ts: last,
         radio_owner: radio_owner.as_deref(),
         archiving,
         now_ts: now,
     });
+    if std::path::Path::new("/mutable/sentryusb-ble-key-rejected").is_file() {
+        health = HealthStatus {
+            severity: sentryusb_ble_health::Severity::Red,
+            code: "repair_required",
+            since_ts: health.since_ts,
+            label: "Re-pair required",
+            guidance: "Open Settings, select Re-pair, then tap your key card on the center console.",
+        };
+    }
 
     (
         StatusCode::OK,
@@ -979,13 +988,22 @@ pub(crate) async fn latest_car_sample(s: &AppState) -> Option<serde_json::Value>
         )) => {
             // Return only a derived at-home boolean. Read the uncached geofence
             // only when a fix exists so moves apply on the next request.
-            let at_home = latitude
-                .zip(longitude)
+            let located = latitude.zip(longitude);
+            let at_home = located
                 .and_then(|(la, lo)| {
                     home_geofence()
                         .map(|(hla, hlo, r)| distance_m(la, crate::normalize_lon(lo), hla, hlo) <= r)
                 })
                 .unwrap_or(false);
+            // Street names and coordinates stay out of this response. Older
+            // rows may still hold a name; it is not returned. place is only
+            // home, away, or unknown.
+            let place = if located.is_some() {
+                if at_home { "home" } else { "away" }
+            } else {
+                "unknown"
+            };
+            let _ = location_name;
             Some(serde_json::json!({
                 "ts": ts,
                 "seconds_ago": (now - ts).max(0),
@@ -1001,7 +1019,7 @@ pub(crate) async fn latest_car_sample(s: &AppState) -> Option<serde_json::Value>
                 "tire_rl_psi": tire_rl_psi.map(|(v, _)| v),
                 "tire_rr_psi": tire_rr_psi.map(|(v, _)| v),
                 "odometer_mi": odometer_mi,
-                "location_name": location_name,
+                "place": place,
                 "at_home": at_home,
                 "field_secs_ago": field_secs_ago(
                     now,

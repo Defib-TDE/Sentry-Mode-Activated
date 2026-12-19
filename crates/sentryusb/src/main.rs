@@ -15,6 +15,7 @@ use tower_http::compression::{
 };
 use tracing::info;
 
+mod cam_unmount;
 mod embed;
 mod migrate;
 
@@ -557,6 +558,7 @@ async fn serve_with_common_layers(
 
     let addr = std::net::SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, port));
     info!("SentryUSB server listening on {}", addr);
+    tokio::task::spawn_blocking(cam_unmount::install).await.ok();
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await
