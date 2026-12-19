@@ -91,7 +91,7 @@ test("the rows file has one entry per id", () => {
 })
 
 test("NFS: its fields, Find shares and Test connection", async () => withArea(NFS, async (area) => {
-  for (const label of ["Recent clips", "Only Recent Clips from driving", "NFS server", "NFS version", "Export path", "Dashcam", "Use ExFAT filesystem", "95% used", "12 kept", "Healthy"]) {
+  for (const label of ["Dashcam buffer (last ~hour)", "Driving only", "NFS server", "NFS version", "Export path", "Dashcam", "Use ExFAT filesystem", "95% used", "12 kept", "Healthy"]) {
     assert.ok(area.text().includes(label), `shows ${label}`)
   }
   assert.ok(area.text().includes("Large dashcam sizes leave very little room for snapshots."), "the 100 GB warning")
@@ -143,7 +143,8 @@ test("Recent clips reads as off when the config has no value, as the Pi treats i
   const unset: Record<string, string> = { ...NFS }
   delete unset.ARCHIVE_RECENTCLIPS
   await withArea(unset, async (area) => {
-    assert.ok(area.text().includes("Recent clips"))
-    assert.ok(!area.text().includes("Only Recent Clips from driving"), "its option waits until Recent clips is on")
+    assert.ok(area.text().includes("Dashcam buffer (last ~hour)"))
+    const driving = [...area.container.querySelectorAll("button")].find((button) => button.textContent === "Driving only")
+    assert.equal(driving?.disabled, true, "driving only stays visible and disabled until the buffer is on")
   })
 })

@@ -420,6 +420,40 @@ html[data-theme="light"][data-style="liquid"] .glass-sidebar {
   background: rgba(255, 255, 255, 0.82);
   border-right-color: rgba(18, 24, 31, 0.08);
 }
+/* Titles and hints are painted with fixed light-on-dark colors. On the
+   light theme those are nearly invisible. These are dark enough for AA
+   on the white cards (#12181f and #3c4656 on #ffffff). */
+html[data-theme="light"] .t-md { color: #12181f; }
+html[data-theme="light"] .t-sm { color: #2a3342; }
+html[data-theme="light"] .t-xs { color: #3c4656; }
+html[data-theme="light"] .section-label { color: #3c4656; }
+.seat-cool { color: #7dd3fc; }
+html[data-theme="light"] .seat-cool { color: #0369a1; }
+.buffer-choice { background: rgba(255, 255, 255, 0.08); color: #e6e9ef; }
+.buffer-choice[data-selected="true"] { background: var(--color-accent); color: #fff; }
+.buffer-choice:disabled { background: rgba(255, 255, 255, 0.04); color: #b8bfcf; cursor: not-allowed; }
+html[data-theme="light"] .buffer-choice { background: #e6ebf2; color: #12181f; }
+html[data-theme="light"] .buffer-choice[data-selected="true"] { background: var(--color-accent); color: #fff; }
+html[data-theme="light"] .buffer-choice:disabled { background: #e6ebf2; color: #3c4656; border: 1px solid #c5ced8; }
+.owner-note { color: #fbbf24; }
+html[data-theme="light"] .owner-note { color: #92400e; }
+.control-state-on { color: #93c5fd; }
+html[data-theme="light"] .control-state-on { color: #1d4ed8; }
+.icon-hit { border-radius: 9999px; background: rgba(255, 255, 255, 0.1); color: #e6e9ef; }
+html[data-theme="light"] .icon-hit { background: #e6ebf2; color: #12181f; }
+.control-well { background: rgba(255, 255, 255, 0.08); color: #e6e9ef; }
+html[data-theme="light"] .control-well { background: #e6ebf2; color: #12181f; }
+.climate-card { border-color: rgba(255, 255, 255, 0.1); background: rgba(0, 0, 0, 0.03); }
+html[data-theme="light"] .climate-card { border-color: #d5dde6; background: #f7f9fb; }
+.seat-tile { border-color: rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.05); --heat-track: rgba(255, 255, 255, 0.16); }
+html[data-theme="light"] .seat-tile { border-color: #b7c2d0; background: #ffffff; --heat-track: #d5dde6; }
+.heat-track { gap: 3px; background: transparent; }
+.heat-track > span { border-radius: 999px; background: var(--heat-track); }
+.heat-track > span.heat-fill { background: var(--color-accent); }
+.heat-track > span.cool-fill { background: #38bdf8; }
+html[data-theme="light"] .heat-track > span.cool-fill { background: #0369a1; }
+html[data-theme="light"] .seat-cool { border-color: #d5dde6; }
+html[data-theme="light"] .key-card { border-color: #b7c2d0; background: #ffffff; }
 
 /* Mono elements */
 code, pre, .font-mono {

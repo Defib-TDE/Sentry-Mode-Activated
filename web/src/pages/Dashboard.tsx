@@ -633,6 +633,8 @@ export default function Dashboard() {
         sentryMode={carStatusSample?.sentry_mode ?? null}
         portOpen={currentCharge?.chargePortOpen ?? null}
         setpointC={carStatusSample?.driver_temp_setting_c ?? null}
+        climate={carStatusSample?.climate ?? null}
+        shiftState={carStatusSample?.shift_state ?? null}
       />
 
       <ActivityTile driveStats={driveStats} archiveCycle={archiveCycle} archiveProgress={archiveProgress}

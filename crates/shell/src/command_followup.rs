@@ -39,6 +39,8 @@ pub enum Expect {
     Off,
     /// Cabin setpoint in tenths of a degree Celsius, so 21.5 °C is 215.
     Temp(i32),
+    /// Read the category through the burst. The page decides when it matches.
+    Refresh,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +70,10 @@ pub fn plan(command: &str, temp_c: Option<f64>, now: i64) -> Option<FollowUp> {
         "sentry_off" => (Category::Sentry, Expect::Off),
         "charge_port_open" => (Category::Port, Expect::On),
         "charge_port_close" => (Category::Port, Expect::Off),
+        "seat_heat" | "seat_cool" | "wheel_heat" | "defrost_max" | "climate_keeper"
+        | "cabin_overheat" | "auto_seat" | "windows_vent" | "windows_close" | "frunk_open"
+        | "trunk_open" | "flash_lights" | "honk" | "wake" | "media_play" | "media_next"
+        | "media_prev" | "charge_start" | "charge_stop" => (Category::Climate, Expect::Refresh),
         _ => return None,
     };
     Some(FollowUp { category, expect, started_unix: now, reads_done: 0 })
@@ -103,7 +109,7 @@ impl FollowUp {
         match self.expect {
             Expect::On => observed == Some(true),
             Expect::Off => observed == Some(false),
-            Expect::Temp(_) => false,
+            Expect::Temp(_) | Expect::Refresh => false,
         }
     }
 
@@ -131,6 +137,7 @@ pub fn save(path: &Path, follow: FollowUp) -> std::io::Result<()> {
         Expect::On => "on".to_string(),
         Expect::Off => "off".to_string(),
         Expect::Temp(tenths) => format!("temp:{tenths}"),
+        Expect::Refresh => "refresh".to_string(),
     };
     fs::write(path, format!("{} {expect} {} {}\n", follow.category.as_str(), follow.started_unix, follow.reads_done))
 }
@@ -154,6 +161,7 @@ pub fn parse(text: &str) -> Result<FollowUp, ()> {
     let expect = match parts.next() {
         Some("on") => Expect::On,
         Some("off") => Expect::Off,
+        Some("refresh") => Expect::Refresh,
         Some(raw) => {
             let tenths = raw.strip_prefix("temp:").ok_or(())?.parse::<i32>().map_err(|_| ())?;
             Expect::Temp(tenths)

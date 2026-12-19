@@ -53,6 +53,7 @@ interface SwitchRowProps {
   settingKey: string
   label: string
   hint?: string
+  below?: ReactNode
   /** What an unset value means, as the wizard reads it. */
   fallback?: "true" | "false"
   isOn?: (value: string) => boolean
@@ -60,10 +61,10 @@ interface SwitchRowProps {
 }
 
 /** An on/off setting, saved as "true" or "false". */
-export function SwitchRow({ id, settingKey, label, hint, fallback = "false", isOn = strictlyOn, onToggle }: SwitchRowProps) {
+export function SwitchRow({ id, settingKey, label, hint, below, fallback = "false", isOn = strictlyOn, onToggle }: SwitchRowProps) {
   const setting = useSetting(settingKey)
   return (
-    <SettingRow id={id} settingKey={settingKey} label={label} hint={hint}>
+    <SettingRow id={id} settingKey={settingKey} label={label} hint={hint} below={below}>
       <RowSwitch label={label} checked={isOn(setting.value || fallback)} disabled={!setting.ready}
         onChange={(next) => { setting.set(String(next)); onToggle?.() }} />
     </SettingRow>

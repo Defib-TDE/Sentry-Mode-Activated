@@ -1,6 +1,7 @@
 //! Bluez-aware Tesla BLE client.
 
 pub mod actions;
+pub mod more_actions;
 pub mod auth;
 pub mod body_controller;
 pub mod correlate;
