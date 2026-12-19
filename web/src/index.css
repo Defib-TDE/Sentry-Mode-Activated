@@ -454,6 +454,8 @@ html[data-theme="light"] .seat-tile { border-color: #b7c2d0; background: #ffffff
 html[data-theme="light"] .heat-track > span.cool-fill { background: #0369a1; }
 html[data-theme="light"] .seat-cool { border-color: #d5dde6; }
 html[data-theme="light"] .key-card { border-color: #b7c2d0; background: #ffffff; }
+.viewer-h2-note { background: #1b2430; color: #e6e9ef; border-color: rgba(255, 255, 255, 0.14); }
+html[data-theme="light"] .viewer-h2-note { background: #ffffff; color: #12181f; border-color: #d5dde6; }
 
 /* Mono elements */
 code, pre, .font-mono {

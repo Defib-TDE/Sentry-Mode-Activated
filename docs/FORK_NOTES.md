@@ -94,7 +94,7 @@ Telemetry verdicts are remembered as `driving-telemetry` / `parked-telemetry` so
 
 ## What was not ported
 
-- **Caddy / sentry-h2proxy**, the nftables port-80 redirect, and the injected sidebar script. The Energy and Health pages are routes in the SentryUSB UI, on the same session. The proxy is not required for them. It is still the only piece that terminates HTTP/2 in front of the viewer. Bringing that back means a local CA on every browser and a second daemon. Left out on purpose. Multi-camera streaming stays on the server's existing HTTP.
+- **Caddy / sentry-h2proxy stays.** It keeps ports 443, 8443, and 8080. The native viewer listens on 8444 only when that port is free and `/etc/caddy-sentry/Caddyfile` is absent. `VIEWER_HTTP2` is on when the key is missing and `false` turns the listener off. A CA already in `/etc/caddy-sentry/ca` (`root.crt` and `root.key`) is reused; a second CA is not created. The nftables port-80 redirect and the injected sidebar script are still not ported.
 - **The standalone `/mutable/energy` site** and its 5-minute timer. The backend computes the report.
 - **Dirty-byte capping inside the watchdog.** It was already disabled (`DIRTY_BYTES=0`) because SentryUSB sets `vm.dirty_ratio`. The shipped script keeps that default.
 
