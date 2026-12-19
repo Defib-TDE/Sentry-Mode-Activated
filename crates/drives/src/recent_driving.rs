@@ -6,7 +6,10 @@
 //! recording, the front camera's Tesla data decides for all of its cameras:
 //! out of Park at any point (Drive, Reverse, Neutral, including stops) keeps
 //! it, Park the whole time skips it. Everything else in the list passes
-//! through untouched. When unsure, keep: a read error or a missing front file.
+//! through untouched. A RecentClips name that is not a clip is classified by
+//! its symlink target, and dropped when that target does not resolve. When
+//! the front file cannot be read, telemetry for that minute decides; a source
+//! that is provably gone is dropped. Keep only when neither source answers.
 //! Every readable recording is checked, including the newest remaining candidate.
 //! The newest may have been mid-recording at the snapshot, so a Park or no-data
 //! verdict read from it isn't remembered: the complete file is read next run.
@@ -139,17 +142,70 @@ pub struct Outcome {
     pub parked: usize,
     pub no_data: usize,
     pub unsure: usize,
+    /// Lines resolved from a symlink target, plus recordings telemetry classified
+    /// because the front file could not be read.
+    pub resolved: usize,
 }
 
 /// `known` is what earlier runs remembered; `read` checks one recording's
 /// front file (None when it can't be read).
 pub fn select(candidates: &str, known: &Known, mut read: impl FnMut(&str) -> Option<Verdict>) -> Outcome {
-    select_tagged(candidates, known, |rec| read(rec).map(|v| (v, false)))
+    select_tagged(candidates, known, |rec| match read(rec) {
+        Some(verdict) => Answer::Gear(verdict),
+        None => Answer::Unknown,
+    }, |_| None)
+}
+
+enum Answer {
+    Gear(Verdict),
+    /// Front file missing or unreadable; odometer or GPS decided.
+    Telemetry(Verdict),
+    /// The snapshot or file is provably gone. Drop it, and do not remember a gear verdict.
+    Gone,
+    /// Neither the clip nor telemetry answered.
+    Unknown,
+}
+
+enum Row {
+    /// Not a RecentClips path. Archive it as before.
+    Other,
+    /// A RecentClips name that is not a clip and does not resolve.
+    Drop,
+    Rec(String),
+}
+
+fn recent_clips_entry(line: &str) -> bool {
+    line.starts_with("RecentClips/")
 }
 
 /// The bool is true when the verdict came from telemetry rather than in-clip gear.
-fn select_tagged(candidates: &str, known: &Known, mut read: impl FnMut(&str) -> Option<(Verdict, bool)>) -> Outcome {
-    let recordings: BTreeSet<&str> = candidates.lines().filter_map(recording).collect();
+fn select_tagged(
+    candidates: &str,
+    known: &Known,
+    mut read: impl FnMut(&str) -> Answer,
+    mut resolve: impl FnMut(&str) -> Option<String>,
+) -> Outcome {
+    let mut rows = Vec::new();
+    let mut resolved_targets = 0usize;
+    for line in candidates.lines() {
+        if let Some(rec) = recording(line) {
+            rows.push(Row::Rec(rec.to_owned()));
+        } else if recent_clips_entry(line) {
+            match resolve(line) {
+                Some(rec) => {
+                    resolved_targets += 1;
+                    rows.push(Row::Rec(rec));
+                }
+                None => rows.push(Row::Drop),
+            }
+        } else {
+            rows.push(Row::Other);
+        }
+    }
+    let recordings: BTreeSet<&str> = rows.iter().filter_map(|row| match row {
+        Row::Rec(rec) => Some(rec.as_str()),
+        _ => None,
+    }).collect();
     // The newest recording may still have been recording when the snapshot
     // was taken. A Park or no-data verdict read from that partial copy is
     // used for this run but not remembered, so the complete file is read
@@ -160,12 +216,22 @@ fn select_tagged(candidates: &str, known: &Known, mut read: impl FnMut(&str) -> 
     let mut remembered_telemetry = BTreeSet::new();
     let mut sei_evidence = false;
     let mut unsure = 0;
+    let mut gone = BTreeSet::new();
+    let mut telemetry_hits = 0usize;
     for &rec in &recordings {
         let (verdict, fresh, from_telemetry) = match known.verdicts.get(rec) {
             Some(&v) => (Some(v), false, known.telemetry.contains(rec)),
             None => match read(rec) {
-                Some((v, tel)) => (Some(v), true, tel),
-                None => (None, true, false),
+                Answer::Gear(v) => (Some(v), true, false),
+                Answer::Telemetry(v) => {
+                    telemetry_hits += 1;
+                    (Some(v), true, true)
+                }
+                Answer::Gone => {
+                    gone.insert(rec);
+                    (None, true, false)
+                }
+                Answer::Unknown => (None, true, false),
             },
         };
         match verdict {
@@ -178,21 +244,33 @@ fn select_tagged(candidates: &str, known: &Known, mut read: impl FnMut(&str) -> 
                 }
                 if !from_telemetry && v != Verdict::NoData { sei_evidence = true; }
             }
+            None if gone.contains(rec) => {}
             None => unsure += 1,
         }
     }
     let car_has_data = known.has_data || sei_evidence;
-    let keep = |rec: &str| match verdicts.get(rec) {
-        None | Some(Verdict::Driving) => true,
-        Some(Verdict::Parked) => false,
-        Some(Verdict::NoData) => !car_has_data,
+    let keep = |rec: &str| {
+        if gone.contains(rec) { return false; }
+        match verdicts.get(rec) {
+            None | Some(Verdict::Driving) => true,
+            Some(Verdict::Parked) => false,
+            Some(Verdict::NoData) => !car_has_data,
+        }
     };
-    let kept = candidates.lines().filter(|line| recording(line).is_none_or(keep)).map(str::to_owned).collect();
+    let kept = candidates.lines().zip(rows.iter()).filter_map(|(line, row)| {
+        let keep_line = match row {
+            Row::Other => true,
+            Row::Drop => false,
+            Row::Rec(rec) => keep(rec),
+        };
+        keep_line.then(|| line.to_owned())
+    }).collect();
     let count = |want| verdicts.values().filter(|&&v| v == want).count();
     Outcome {
         kept,
         remembered: Known { verdicts: remembered, has_data: car_has_data, telemetry: remembered_telemetry },
         driving: count(Verdict::Driving), parked: count(Verdict::Parked), no_data: count(Verdict::NoData), unsure,
+        resolved: resolved_targets + telemetry_hits,
     }
 }
 
@@ -276,15 +354,20 @@ fn filter_file_with(root: &Path, input: &Path, output: &Path, remember: &Path, d
         .collect();
     for rec in retry { known.verdicts.remove(&rec); }
     let outcome = select_tagged(&candidates, &known, |rec| {
-        match front_verdict(&root.join(format!("{rec}-front.mp4"))).ok() {
-            Some(v @ Verdict::Driving) | Some(v @ Verdict::Parked) => Some((v, false)),
-            Some(Verdict::NoData) => match classify_recording(rec, &motion) {
-                Some(v) => Some((v, true)),
-                None => Some((Verdict::NoData, false)),
+        let front = root.join(format!("{rec}-front.mp4"));
+        match front_verdict(&front) {
+            Ok(v @ Verdict::Driving) | Ok(v @ Verdict::Parked) => Answer::Gear(v),
+            Ok(Verdict::NoData) => match classify_recording(rec, &motion) {
+                Some(v) => Answer::Telemetry(v),
+                None => Answer::Gear(Verdict::NoData),
             },
-            None => None,
+            Err(_) if source_is_gone(&front) => Answer::Gone,
+            Err(_) => match classify_recording(rec, &motion) {
+                Some(v) => Answer::Telemetry(v),
+                None => Answer::Unknown,
+            },
         }
-    });
+    }, |line| resolve_recent_target(root, line));
     let mut list = outcome.kept.join("\n");
     if !list.is_empty() { list.push('\n') }
     std::fs::write(output, list)?;
@@ -296,8 +379,54 @@ fn filter_file_with(root: &Path, input: &Path, output: &Path, remember: &Path, d
     let tmp = remember.with_extension("tmp");
     if std::fs::write(&tmp, lines).is_ok() { let _ = std::fs::rename(&tmp, remember); }
     let skipped = candidates.lines().count() - outcome.kept.len();
-    Ok(format!("Recent Clips: {} driving, {} parked, {} without Tesla data, {} kept to be safe; skipping {skipped} files",
-        outcome.driving, outcome.parked, outcome.no_data, outcome.unsure))
+    Ok(format!("Recent Clips: {} driving, {} parked, {} without Tesla data, {} kept to be safe, {} resolved by target or telemetry; skipping {skipped} files",
+        outcome.driving, outcome.parked, outcome.no_data, outcome.unsure, outcome.resolved))
+}
+
+/// A RecentClips name that is not itself a clip: use the symlink target's file name.
+fn resolve_recent_target(root: &Path, line: &str) -> Option<String> {
+    let target = std::fs::read_link(root.join(line)).ok()?;
+    if let Some(rec) = target.to_str().and_then(|text| text.rfind("RecentClips/").and_then(|idx| recording(&text[idx..]))) {
+        return Some(rec.to_owned());
+    }
+    let name = target.file_name()?.to_str()?;
+    let (dir, _) = line.rsplit_once('/')?;
+    recording(&format!("{dir}/{name}")).map(str::to_owned)
+}
+
+/// True only when the file is missing and its snapshot is provably gone,
+/// matching archiveloop's `classify_missing_entries`. An unmounted
+/// `/backingfiles` proves nothing, so the caller can still ask telemetry.
+fn source_is_gone(path: &Path) -> bool {
+    if std::fs::metadata(path).is_ok() {
+        return false;
+    }
+    let Ok(target) = std::fs::read_link(path) else { return false };
+    let text = target.to_string_lossy();
+    let Some(rest) = text.strip_prefix("/backingfiles/snapshots/").or_else(|| text.strip_prefix("/tmp/snapshots/")) else {
+        return false;
+    };
+    if !backingfiles_mounted() {
+        return false;
+    }
+    let snap = rest.split('/').next().unwrap_or("");
+    if snap.is_empty() {
+        return false;
+    }
+    let snap_dir = Path::new("/backingfiles/snapshots").join(snap);
+    if !snap_dir.is_dir() {
+        return true;
+    }
+    if snap_dir.join("mnt/TeslaCam").is_dir() {
+        return std::fs::metadata(path).is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound);
+    }
+    false
+}
+
+fn backingfiles_mounted() -> bool {
+    std::fs::read_to_string("/proc/self/mounts")
+        .map(|text| text.contains(" /backingfiles "))
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -560,5 +689,83 @@ mod tests {
         assert!(kept.contains("10-01-00"), "a later minute with no telemetry is still archived");
         let cache = std::fs::read_to_string(&remember).unwrap();
         assert!(cache.contains("parked-telemetry"), "{cache}");
+    }
+
+    fn link_junk(dir: &Path, ts: &str, gear: Option<u8>) {
+        let folder = dir.join("RecentClips/2026-11-09");
+        std::fs::create_dir_all(&folder).unwrap();
+        let real = format!("2026-11-09_{ts}-front.mp4");
+        std::fs::write(folder.join(&real), mp4(gear)).unwrap();
+        std::os::unix::fs::symlink(&real, folder.join("CuKgeGDO")).unwrap();
+    }
+
+    #[test]
+    fn a_junk_named_symlink_follows_its_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, output, remember) = (dir.path().join("in"), dir.path().join("out"), dir.path().join("checked"));
+        link_junk(dir.path(), "10-00-00", Some(1));
+        std::fs::write(&input, "RecentClips/2026-11-09/CuKgeGDO\n").unwrap();
+        let driving = filter_file(dir.path(), &input, &output, &remember).unwrap();
+        assert_eq!(std::fs::read_to_string(&output).unwrap(), "RecentClips/2026-11-09/CuKgeGDO\n");
+        assert!(driving.contains("1 resolved by target or telemetry"), "{driving}");
+
+        std::fs::remove_file(dir.path().join("RecentClips/2026-11-09/CuKgeGDO")).unwrap();
+        link_junk(dir.path(), "10-01-00", Some(0));
+        std::fs::write(&input, "RecentClips/2026-11-09/CuKgeGDO\n").unwrap();
+        let parked = filter_file(dir.path(), &input, &output, &remember).unwrap();
+        assert!(std::fs::read_to_string(&output).unwrap().is_empty(), "{parked}");
+
+        std::fs::remove_file(dir.path().join("RecentClips/2026-11-09/CuKgeGDO")).unwrap();
+        std::os::unix::fs::symlink("not-a-clip", dir.path().join("RecentClips/2026-11-09/CuKgeGDO")).unwrap();
+        std::fs::write(&input, "RecentClips/2026-11-09/CuKgeGDO\n").unwrap();
+        filter_file(dir.path(), &input, &output, &remember).unwrap();
+        assert!(std::fs::read_to_string(&output).unwrap().is_empty(), "an unresolvable name is dropped");
+    }
+
+    fn motion_db(dir: &Path, rec_path: &str, odo_end: f64) -> PathBuf {
+        let db_path = dir.join("drive-data.db");
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch("CREATE TABLE telemetry_samples (ts INTEGER PRIMARY KEY, odometer_mi REAL, latitude REAL, longitude REAL);").unwrap();
+        let (start, end) = crate::aggregate_telemetry::window_for_route_file(rec_path).unwrap();
+        for (ts, odo) in [(start, 10.0_f64), (end - 5, odo_end)] {
+            conn.execute("INSERT INTO telemetry_samples (ts, odometer_mi) VALUES (?1, ?2)", rusqlite::params![ts, odo]).unwrap();
+        }
+        db_path
+    }
+
+    #[test]
+    fn an_unreadable_front_file_follows_telemetry_or_stays() {
+        let parked_dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(parked_dir.path().join("RecentClips/2026-11-09")).unwrap();
+        let db = motion_db(parked_dir.path(), &rec("10-00-00"), 10.0);
+        let (input, output, remember) = (parked_dir.path().join("in"), parked_dir.path().join("out"), parked_dir.path().join("checked"));
+        // A later real clip keeps this minute from being the newest, so the
+        // parked telemetry verdict is allowed into the cache.
+        std::fs::write(parked_dir.path().join(format!("{}-front.mp4", rec("10-01-00"))), mp4(Some(1))).unwrap();
+        std::fs::write(&input, cams("10-00-00") + &cams("10-01-00")).unwrap();
+        let parked = filter_file_with(parked_dir.path(), &input, &output, &remember, Some(&db)).unwrap();
+        let parked_kept = std::fs::read_to_string(&output).unwrap();
+        assert!(!parked_kept.contains("10-00-00"), "{parked_kept}");
+        assert!(parked_kept.contains("10-01-00"));
+        assert!(parked.contains("resolved by target or telemetry"), "{parked}");
+        assert!(std::fs::read_to_string(&remember).unwrap().contains("parked-telemetry"));
+
+        let driving_dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(driving_dir.path().join("RecentClips/2026-11-09")).unwrap();
+        let db = motion_db(driving_dir.path(), &rec("10-00-00"), 10.4);
+        let (input, output, remember) = (driving_dir.path().join("in"), driving_dir.path().join("out"), driving_dir.path().join("checked"));
+        std::fs::write(&input, cams("10-00-00")).unwrap();
+        let driving = filter_file_with(driving_dir.path(), &input, &output, &remember, Some(&db)).unwrap();
+        assert_eq!(std::fs::read_to_string(&output).unwrap(), cams("10-00-00"));
+        assert!(driving.contains("1 resolved by target or telemetry"), "{driving}");
+
+        let quiet = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(quiet.path().join("RecentClips/2026-11-09")).unwrap();
+        let (input, output, remember) = (quiet.path().join("in"), quiet.path().join("out"), quiet.path().join("checked"));
+        std::fs::write(&input, cams("10-00-00")).unwrap();
+        let kept = filter_file_with(quiet.path(), &input, &output, &remember, None).unwrap();
+        assert_eq!(std::fs::read_to_string(&output).unwrap(), cams("10-00-00"));
+        assert!(kept.contains("1 kept to be safe"), "{kept}");
+        assert!(kept.contains("0 resolved by target or telemetry"), "{kept}");
     }
 }
