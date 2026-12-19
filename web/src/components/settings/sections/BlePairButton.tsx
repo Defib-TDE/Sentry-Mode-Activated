@@ -732,7 +732,7 @@ export function BlePairButton() {
       <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
         <p className="text-xs leading-relaxed text-slate-300">New pairings use a Driver key. It runs the dashboard controls, and the car does not treat the Pi as a phone key.</p>
         <p className="mt-2 text-xs leading-relaxed text-slate-500">
-          The car lists this Pi as Unknown key. The pairing request has no name field, so this screen cannot set SentryUSB as the label. If that key on the car's Locks screen offers a rename, set it there.
+          The car lists this Pi as Unknown key. Pairing can mark it as a cloud key and as Driver or Owner, but the request has no name, so this screen cannot set SentryUSB as the label. If that key on the car's Locks screen offers a rename, set it there.
         </p>
         <button type="button" className="mt-3 min-h-11 text-xs font-medium text-amber-300" onClick={() => setOwnerOpen(true)} disabled={isActive || bleState === "loading" || bleState === "disabled"}>Pair as Owner instead</button>
         {!driverKey && <p className="mt-2 text-xs text-amber-300">The next pairing will be an Owner key.</p>}
