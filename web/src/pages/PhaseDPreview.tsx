@@ -20,7 +20,7 @@ export default function PhaseDPreview() {
         </SettingsGroup>
       )}
       {screen === "notice" && (
-        <ViewerHttp2Card detail={detail} download open="https://sentrymode.local:8443/viewer" />
+        <ViewerHttp2Card detail={detail} download open="https://sentrymode.local:8444/viewer" />
       )}
     </div>
   )

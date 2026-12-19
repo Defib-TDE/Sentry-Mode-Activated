@@ -2,8 +2,9 @@
 //!
 //! Browsers keep about six plain HTTP connections to one host, so six camera
 //! streams stall. This listens on its own port with TLS and HTTP/2 so those
-//! streams share one connection. The ordinary server keeps its port. Anything
-//! already listening on 443, including Caddy, is left running.
+//! streams share one connection. The ordinary server keeps its port. Ports
+//! 80, 443, 8080, and 8443 stay reserved. This listener uses 8444 only when
+//! that port is free and sentry-h2proxy is not installed.
 //!
 //! `VIEWER_HTTP2` defaults on when the key is missing, so an existing
 //! `sentryusb.conf` is not rewritten at boot. `false` turns the listener off.
@@ -33,10 +34,10 @@ use tower::ServiceExt;
 use x509_parser::prelude::*;
 
 pub const KEY: &str = "VIEWER_HTTP2";
-pub const PORT: u16 = 8443;
+pub const PORT: u16 = 8444;
+const RESERVED_PORTS: &[u16] = &[80, 443, 8080, 8443];
 const CA_CN: &str = "SentryMode Local Proxy CA";
 const REASON_CERT: &str = "The certificate could not be created. Playback stays on the regular connection.";
-const REASON_PORT: &str = "The secure viewer port is already in use. Playback stays on the regular connection.";
 
 static APP: OnceLock<axum::Router> = OnceLock::new();
 static HTTP_PORT: AtomicU16 = AtomicU16::new(0);
@@ -47,6 +48,7 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
     reason: None,
     reused: false,
     ca_pem: None,
+    quiet: true,
 });
 
 struct Shared {
@@ -54,6 +56,8 @@ struct Shared {
     reason: Option<String>,
     reused: bool,
     ca_pem: Option<String>,
+    /// Stay off without a banner. Used when the port is taken or the proxy is already there.
+    quiet: bool,
 }
 
 struct Material {
@@ -107,6 +111,7 @@ pub async fn status() -> impl IntoResponse {
         "http_port": http_port(),
         "reason": shared.reason,
         "reused_existing": shared.reused,
+        "quiet": shared.quiet,
     });
     (StatusCode::OK, Json(body))
 }
@@ -158,7 +163,13 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 async fn apply(generation: u64) {
     stop_listener();
     if !setting_enabled() {
-        remember(false, Some("The secure viewer is off. Playback stays on the regular connection.".into()), false, None);
+        remember(false, None, false, None, true);
+        return;
+    }
+    if proxy_installed(&proxy_markers()) {
+        tracing::info!("sentry-h2proxy is installed, so the native viewer stays off");
+        let _ = tokio::task::spawn_blocking(retire_stray_store).await;
+        remember(false, None, false, None, true);
         return;
     }
     let Some(app) = APP.get().cloned() else {
@@ -168,12 +179,12 @@ async fn apply(generation: u64) {
         Ok(Ok(material)) => material,
         Ok(Err(reason)) => {
             tracing::warn!("viewer HTTP/2 certificate was not created: {reason}");
-            remember(false, Some(REASON_CERT.into()), false, None);
+            remember(false, Some(REASON_CERT.into()), false, None, false);
             return;
         }
         Err(error) => {
             tracing::warn!("viewer HTTP/2 certificate task failed: {error}");
-            remember(false, Some(REASON_CERT.into()), false, None);
+            remember(false, Some(REASON_CERT.into()), false, None, false);
             return;
         }
     };
@@ -184,16 +195,15 @@ async fn apply(generation: u64) {
         Ok(config) => config,
         Err(error) => {
             tracing::warn!("viewer HTTP/2 certificate was rejected: {error}");
-            remember(false, Some(REASON_CERT.into()), false, None);
+            remember(false, Some(REASON_CERT.into()), false, None, false);
             return;
         }
     };
-    let addr = SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, PORT));
-    let listener = match TcpListener::bind(addr).await {
+    let listener = match open_listener(PORT).await {
         Ok(listener) => listener,
-        Err(error) => {
-            tracing::warn!("viewer HTTP/2 port was not opened: {error}");
-            remember(false, Some(REASON_PORT.into()), false, Some(certificate_blocks(&material.ca_pem).unwrap_or_default()));
+        Err(reason) => {
+            tracing::warn!("viewer HTTP/2 stayed off: {reason}");
+            remember(false, None, material.reused, certificate_blocks(&material.ca_pem), true);
             return;
         }
     };
@@ -202,7 +212,7 @@ async fn apply(generation: u64) {
     }
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     *lock(&STOP) = Some(stop_tx);
-    remember(true, None, material.reused, certificate_blocks(&material.ca_pem));
+    remember(true, None, material.reused, certificate_blocks(&material.ca_pem), false);
     tracing::info!(
         reused = material.reused,
         "viewer HTTP/2 is listening. The regular server and port 443 are unchanged."
@@ -211,8 +221,9 @@ async fn apply(generation: u64) {
     tokio::spawn(accept_loop(listener, acceptor, app, stop_rx, generation));
 }
 
-fn remember(running: bool, reason: Option<String>, reused: bool, ca_pem: Option<String>) {
+fn remember(running: bool, reason: Option<String>, reused: bool, ca_pem: Option<String>, quiet: bool) {
     let mut shared = lock(&SHARED);
+    shared.quiet = quiet || (!running && reason.is_none());
     shared.running = running;
     shared.reason = reason;
     shared.reused = reused;
@@ -221,6 +232,57 @@ fn remember(running: bool, reason: Option<String>, reused: bool, ca_pem: Option<
     } else if !running {
         shared.ca_pem = None;
     }
+}
+
+fn port_reserved(port: u16) -> bool {
+    let own = HTTP_PORT.load(Ordering::Relaxed);
+    RESERVED_PORTS.contains(&port) || (own != 0 && port == own)
+}
+
+/// One attempt. A reserved or busy port is left to whoever has it.
+async fn open_listener(port: u16) -> Result<TcpListener, &'static str> {
+    if port_reserved(port) {
+        return Err("reserved");
+    }
+    if !port_looks_free(port) {
+        return Err("in use");
+    }
+    let addr = SocketAddr::from((Ipv6Addr::UNSPECIFIED, port));
+    match TcpListener::bind(addr).await {
+        Ok(listener) => Ok(listener),
+        Err(_) => Err("in use"),
+    }
+}
+
+fn port_looks_free(port: u16) -> bool {
+    let v4 = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, port));
+    if v4.is_err() {
+        return false;
+    }
+    drop(v4);
+    std::net::TcpListener::bind((Ipv6Addr::UNSPECIFIED, port)).is_ok()
+}
+
+fn proxy_markers() -> Vec<PathBuf> {
+    vec![PathBuf::from("/etc/caddy-sentry/Caddyfile")]
+}
+
+fn proxy_installed(paths: &[PathBuf]) -> bool {
+    paths.iter().any(|path| path.is_file())
+}
+
+fn retire_stray_store() {
+    if named_ca_files(&ca_dirs()).is_some() {
+        retire_generated_ca(&store_path());
+    }
+}
+
+fn store_path() -> PathBuf {
+    PathBuf::from(sentryusb_config::mutable_dir()).join("sentryusb-viewer-tls")
+}
+
+fn ca_dirs() -> Vec<PathBuf> {
+    vec![PathBuf::from("/etc/caddy-sentry/ca")]
 }
 
 fn stop_listener() {
@@ -271,13 +333,21 @@ async fn accept_loop(
 }
 
 fn prepare_default() -> Result<Material, String> {
-    let store = PathBuf::from(sentryusb_config::mutable_dir()).join("sentryusb-viewer-tls");
     let names = current_names();
-    load_material(&store, &names, &search_roots())
+    load_material(&store_path(), &names, &search_roots())
 }
 
 fn search_roots() -> Vec<PathBuf> {
-    ["/etc/caddy", "/etc/sentry-h2proxy", "/etc/sentryusb", "/var/lib/caddy", "/root/.local/share/caddy", "/root/.sentryusb"]
+    [
+        "/etc/caddy-sentry/ca",
+        "/etc/caddy-sentry",
+        "/etc/caddy",
+        "/etc/sentry-h2proxy",
+        "/etc/sentryusb",
+        "/var/lib/caddy",
+        "/root/.local/share/caddy",
+        "/root/.sentryusb",
+    ]
         .into_iter()
         .map(PathBuf::from)
         .collect()
@@ -372,7 +442,15 @@ fn read_interface_addresses() -> Vec<IpAddr> {
 }
 
 fn load_material(store: &Path, names: &[String], search: &[PathBuf]) -> Result<Material, String> {
+    if named_ca_files(search).is_some() {
+        let Some(found) = material_from_named_ca(search, names) else {
+            return Err(REASON_CERT.to_string());
+        };
+        retire_generated_ca(store);
+        return Ok(found);
+    }
     if let Some(found) = find_existing(search) {
+        retire_generated_ca(store);
         return Ok(found);
     }
     let recorded = read_names(&store.join("names.txt"));
@@ -501,16 +579,85 @@ fn read_store(store: &Path) -> Option<Material> {
     Some(Material { ca_pem, leaf_pem, key_pem, reused: false })
 }
 
-fn reissue_leaf(store: &Path, names: &[String]) -> Option<Material> {
-    let ca_pem = fs::read_to_string(store.join("ca.pem")).ok()?;
-    let ca_key_pem = fs::read_to_string(store.join("ca.key")).ok()?;
-    let ca_params = CertificateParams::from_ca_cert_pem(&ca_pem).ok()?;
-    let ca_key = KeyPair::from_pem(&ca_key_pem).ok()?;
+fn named_ca_files(dirs: &[PathBuf]) -> Option<(PathBuf, PathBuf)> {
+    for dir in dirs {
+        let cert = ["root.crt", "ca.crt", "ca.pem"].into_iter().map(|name| dir.join(name)).find(|path| path.is_file());
+        let key = ["root.key", "ca.key"].into_iter().map(|name| dir.join(name)).find(|path| path.is_file());
+        if let (Some(cert), Some(key)) = (cert, key) {
+            return Some((cert, key));
+        }
+    }
+    None
+}
+
+fn material_from_named_ca(search: &[PathBuf], names: &[String]) -> Option<Material> {
+    let (cert, key) = named_ca_files(search)?;
+    let dir = cert.parent()?.to_path_buf();
+    let ca_pem = certificate_blocks(&fs::read_to_string(cert).ok()?)?;
+    let ca_key = fs::read_to_string(key).ok()?;
+    if !ca_key.contains("PRIVATE KEY") {
+        return None;
+    }
+    if let Some((leaf_pem, key_pem)) = matching_leaf(&dir, &ca_pem, &ca_key) {
+        return Some(Material { ca_pem, leaf_pem, key_pem, reused: true });
+    }
+    let (leaf_pem, key_pem) = sign_leaf(&ca_pem, &ca_key, names)?;
+    Some(Material { ca_pem, leaf_pem, key_pem, reused: true })
+}
+
+fn matching_leaf(dir: &Path, ca_pem: &str, ca_key: &str) -> Option<(String, String)> {
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()).map(|name| name.to_ascii_lowercase()) else {
+            continue;
+        };
+        if !name.ends_with(".crt") && !name.ends_with(".pem") && !name.ends_with(".cer") {
+            continue;
+        }
+        if matches!(name.as_str(), "root.crt" | "ca.crt" | "ca.pem") {
+            continue;
+        }
+        let Some(text) = fs::read_to_string(&path).ok() else { continue };
+        let Some(leaf_pem) = certificate_blocks(&text) else { continue };
+        for key_path in key_candidates(&path) {
+            let Some(key_pem) = fs::read_to_string(&key_path).ok() else { continue };
+            if key_pem.contains("PRIVATE KEY") && key_pem != ca_key && server_config(&leaf_pem, &key_pem, ca_pem).is_ok() {
+                return Some((leaf_pem, key_pem));
+            }
+        }
+    }
+    None
+}
+
+fn sign_leaf(ca_pem: &str, ca_key_pem: &str, names: &[String]) -> Option<(String, String)> {
+    let ca_params = CertificateParams::from_ca_cert_pem(ca_pem).ok()?;
+    let ca_key = KeyPair::from_pem(ca_key_pem).ok()?;
     let issuer = ca_params.self_signed(&ca_key).ok()?;
     let leaf_key = KeyPair::generate().ok()?;
     let leaf = leaf_params(names).ok()?.signed_by(&leaf_key, &issuer, &ca_key).ok()?;
-    let leaf_pem = leaf.pem();
-    let key_pem = leaf_key.serialize_pem();
+    Some((leaf.pem(), leaf_key.serialize_pem()))
+}
+
+/// Drop a CA this process generated once a real one is on disk. The external
+/// key is not touched.
+fn retire_generated_ca(store: &Path) {
+    if store.join("root.crt").is_file() || store.join("root.key").is_file() {
+        return;
+    }
+    if !store.join("ca.key").is_file() && !store.join("ca.pem").is_file() {
+        return;
+    }
+    for name in ["ca.key", "ca.pem", "leaf.key", "leaf.pem", "names.txt"] {
+        let _ = fs::remove_file(store.join(name));
+    }
+    let _ = fs::remove_dir(store);
+}
+
+fn reissue_leaf(store: &Path, names: &[String]) -> Option<Material> {
+    let ca_pem = fs::read_to_string(store.join("ca.pem")).ok()?;
+    let ca_key_pem = fs::read_to_string(store.join("ca.key")).ok()?;
+    let (leaf_pem, key_pem) = sign_leaf(&ca_pem, &ca_key_pem, names)?;
     write_store_leaf(store, &leaf_pem, &key_pem, names).ok()?;
     let ca_public = certificate_blocks(&ca_pem)?;
     Some(Material { ca_pem: ca_public, leaf_pem, key_pem, reused: false })
@@ -708,5 +855,60 @@ mod tests {
         assert_eq!(fs::read(external.join("leaf.crt")).unwrap(), leaf_before);
         assert!(!empty.join("ca.key").exists());
         assert!(!found.ca_pem.contains("PRIVATE"));
+    }
+
+    #[test]
+    fn a_named_ca_replaces_the_stray_generated_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = desired_names("camhost", &[]);
+        let stray = dir.path().join("sentryusb-viewer-tls");
+        let generated = load_material(&stray, &names, &[]).unwrap();
+        assert!(stray.join("ca.key").is_file());
+        let external = dir.path().join("ca");
+        fs::create_dir_all(&external).unwrap();
+        fs::write(external.join("root.crt"), &generated.ca_pem).unwrap();
+        fs::write(external.join("root.key"), fs::read(stray.join("ca.key")).unwrap()).unwrap();
+        fs::write(external.join("leaf.crt"), &generated.leaf_pem).unwrap();
+        fs::write(external.join("leaf.key"), &generated.key_pem).unwrap();
+        let key_before = fs::read(external.join("root.key")).unwrap();
+        let found = load_material(&stray, &names, &[external.clone()]).unwrap();
+        assert!(found.reused);
+        assert!(!stray.join("ca.key").exists());
+        assert!(!stray.join("ca.pem").exists());
+        assert_eq!(fs::read(external.join("root.key")).unwrap(), key_before);
+        assert!(!found.ca_pem.contains("PRIVATE"));
+    }
+
+    #[tokio::test]
+    async fn a_taken_port_stays_off_without_a_retry_loop() {
+        let holder = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let port = holder.local_addr().unwrap().port();
+        assert!(!port_reserved(port));
+        let started = std::time::Instant::now();
+        assert_eq!(open_listener(port).await.unwrap_err(), "in use");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert!(holder.local_addr().is_ok());
+        assert_eq!(open_listener(port).await.unwrap_err(), "in use");
+    }
+
+    #[tokio::test]
+    async fn reserved_ports_are_not_bound() {
+        for port in [80u16, 443, 8080] {
+            assert_eq!(open_listener(port).await.unwrap_err(), "reserved");
+        }
+        let was_free = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 8443)).is_ok();
+        assert_eq!(open_listener(8443).await.unwrap_err(), "reserved");
+        if was_free {
+            assert!(std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 8443)).is_ok());
+        }
+    }
+
+    #[test]
+    fn the_proxy_marker_is_a_file_not_a_port() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("Caddyfile");
+        assert!(!proxy_installed(&[missing.clone()]));
+        fs::write(&missing, "example").unwrap();
+        assert!(proxy_installed(&[missing]));
     }
 }

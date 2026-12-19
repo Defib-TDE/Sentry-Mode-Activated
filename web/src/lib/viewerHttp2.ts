@@ -6,6 +6,8 @@ export interface ViewerHttp2Status {
   port?: number
   http_port?: number
   reason?: string | null
+  /** Stay on the current connection without a banner. */
+  quiet?: boolean
 }
 
 export interface ViewerHere {
@@ -60,6 +62,7 @@ export function decide(status: ViewerHttp2Status, here: ViewerHere, probe: "up" 
   }
   if (status.enabled !== true) return { kind: "stay" }
   if (status.running !== true || !status.port) {
+    if (status.quiet || !status.reason) return { kind: "stay" }
     return { kind: "notice", tone: "down", detail: status.reason || DOWN }
   }
   if (onSecurePort(here, status)) {

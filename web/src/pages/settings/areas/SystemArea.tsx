@@ -19,7 +19,7 @@ export function ViewerHttp2Row() {
   const off = ["false", "no", "0", "off"].includes(setting.value.toLowerCase())
   return (
     <SettingRow settingKey="VIEWER_HTTP2" label="Secure multi-camera viewer"
-      hint="On unless you turn it off. The six camera streams then share one secure connection on port 8443. If that connection cannot be opened, playback stays on the one you are using. The proxy already listening on port 443 keeps running.">
+      hint="On unless you turn it off. When no HTTP/2 proxy is installed, the six cameras share one connection on port 8444. Ports 80, 443, 8080, and 8443 are left to the services that already use them. If 8444 is busy, playback stays on the current connection.">
       <RowSwitch label="Secure multi-camera viewer" checked={!off} disabled={!setting.ready}
         onChange={(next) => setting.set(next ? "true" : "false")} />
     </SettingRow>

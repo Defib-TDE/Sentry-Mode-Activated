@@ -94,7 +94,7 @@ Telemetry verdicts are remembered as `driving-telemetry` / `parked-telemetry` so
 
 ## What was not ported
 
-- **Caddy on port 443 stays.** The viewer can also open its own TLS listener on port 8443 (`VIEWER_HTTP2`, on when the key is missing, `false` to turn it off). That listener does not bind 443 and does not stop Caddy. If the certificate or the handshake fails, the viewer keeps using the connection it already has. The nftables port-80 redirect and the injected sidebar script are still not ported. Retire Caddy only after the 8443 path is proven on the Pi; until then it is the way back to the previous viewer.
+- **Caddy / sentry-h2proxy stays.** It keeps ports 443, 8443, and 8080. The native viewer listens on 8444 only when that port is free and `/etc/caddy-sentry/Caddyfile` is absent. `VIEWER_HTTP2` is on when the key is missing and `false` turns the listener off. A CA already in `/etc/caddy-sentry/ca` (`root.crt` and `root.key`) is reused; a second CA is not created. The nftables port-80 redirect and the injected sidebar script are still not ported.
 - **The standalone `/mutable/energy` site** and its 5-minute timer. The backend computes the report.
 - **Dirty-byte capping inside the watchdog.** It was already disabled (`DIRTY_BYTES=0`) because SentryUSB sets `vm.dirty_ratio`. The shipped script keeps that default.
 
