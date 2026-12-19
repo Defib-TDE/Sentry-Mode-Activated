@@ -6,6 +6,7 @@ import {
   type WatchKind,
 } from "@/lib/commandConfirm"
 import { ClimateSheet } from "@/components/dashboard/ClimateSheet"
+import { RowSwitch } from "@/components/settings/rows/SettingsRows"
 import { QUICK_CATALOG, QUICK_DEFAULT, QUICK_PREFERENCE, controlById, knownQuickIds } from "@/lib/quickControls"
 import type { ClimateLive } from "@/lib/climateLive"
 
@@ -39,6 +40,8 @@ export function CarControls({
   setpointC,
   climate,
   shiftState,
+  startEditing,
+  startSheet,
 }: {
   hvacOn: boolean | null
   sentryMode: string | null
@@ -46,17 +49,19 @@ export function CarControls({
   setpointC: number | null
   climate?: ClimateLive | null
   shiftState?: string | null
+  startEditing?: boolean
+  startSheet?: Sheet
 }) {
   const { tempF, loaded: unitsLoaded } = useUnits()
   const sentry = sentryKind(sentryMode)
-  const [sheet, setSheet] = useState<Sheet>(null)
+  const [sheet, setSheet] = useState<Sheet>(startSheet ?? null)
   const [phase, setPhase] = useState<"ask" | "sending" | "sent" | "failed">("ask")
   const [note, setNote] = useState<string | null>(null)
   const initial = setpointC != null && Number.isFinite(setpointC) ? clampC(setpointC) : 21
   const [cabinC, setCabinC] = useState(initial)
   const [pending, setPending] = useState<{ kind: WatchKind; expectOn: boolean; setpointC?: number; started: number; text: string } | null>(null)
   const [layout, setLayout] = useState<string[]>(QUICK_DEFAULT)
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useState(startEditing ?? false)
   const [dragId, setDragId] = useState<string | null>(null)
   const parked = shiftState === "Park" || shiftState === "P"
 
@@ -205,13 +210,19 @@ export function CarControls({
 
   return (
     <section aria-label="Car controls" className="glass-card px-4 py-5 sm:px-6">
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-slate-200">Controls</h2>
-        <button type="button" aria-label={editing ? "Done editing controls" : "Edit controls"} aria-pressed={editing} className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-slate-200" onClick={() => setEditing((value) => !value)}>
-          <GearIcon />
-        </button>
+        <div className="flex items-center gap-2">
+          {editing && (
+            <button type="button" className="min-h-11 rounded-full px-3 text-sm font-medium text-slate-200" onClick={() => void saveLayout([...QUICK_DEFAULT])}>Reset</button>
+          )}
+          <button type="button" aria-label={editing ? "Done editing controls" : "Edit controls"} aria-pressed={editing} className="flex h-11 items-center justify-center rounded-full bg-white/10 px-3 text-sm font-semibold text-slate-100" style={editing ? { background: "var(--color-accent)", color: "#fff" } : undefined} onClick={() => setEditing((value) => !value)}>
+            {editing ? "Done" : <GearIcon />}
+          </button>
+        </div>
       </div>
-      <div className="flex flex-wrap items-start justify-around gap-2">
+      {editing && <p className="mb-2 text-xs text-slate-500">Shown on the row. The list below changes it immediately.</p>}
+      <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
         {layout.map((id) => {
           const item = controlById(id)
           if (!item) return null
@@ -223,9 +234,9 @@ export function CarControls({
       </div>
       {editing && (
         <div className="mt-4 space-y-2 border-t border-white/10 pt-3">
-          <p className="text-xs text-slate-400">Choose what stays on the row, and drag to reorder.</p>
           {QUICK_CATALOG.map((item) => {
             const on = layout.includes(item.id)
+            const index = layout.indexOf(item.id)
             return (
               <div key={item.id} draggable={on} onDragStart={() => setDragId(item.id)} onDragOver={(event) => event.preventDefault()} onDrop={() => {
                 if (!dragId || dragId === item.id) return
@@ -234,16 +245,15 @@ export function CarControls({
                 next.splice(at < 0 ? next.length : at, 0, dragId)
                 setDragId(null)
                 void saveLayout(next)
-              }} className="flex min-h-11 items-center gap-2 rounded-xl bg-white/[0.04] px-2">
-                <span className="w-6 text-center text-slate-500" aria-hidden>⋮⋮</span>
-                <span className="flex-1 text-sm text-slate-100">{item.label}</span>
-                <button type="button" className="min-h-11 min-w-11 text-xs text-slate-300" aria-label={`Move ${item.label} up`} onClick={() => { const i = layout.indexOf(item.id); if (i > 0) { const next = [...layout]; [next[i - 1], next[i]] = [next[i], next[i - 1]]; void saveLayout(next) } }}>Up</button>
-                <button type="button" className="min-h-11 min-w-11 text-xs text-slate-300" aria-label={`Move ${item.label} down`} onClick={() => { const i = layout.indexOf(item.id); if (i >= 0 && i < layout.length - 1) { const next = [...layout]; [next[i + 1], next[i]] = [next[i], next[i + 1]]; void saveLayout(next) } }}>Down</button>
-                <button type="button" aria-pressed={on} className="min-h-11 rounded-full px-3 text-xs font-medium text-white" style={{ background: on ? "var(--color-accent)" : "rgba(255,255,255,0.12)" }} onClick={() => void saveLayout(on ? layout.filter((id) => id !== item.id) : [...layout, item.id])}>{on ? "On" : "Off"}</button>
+              }} className="flex min-h-11 items-center gap-1 rounded-xl border border-white/10 bg-white/[0.04] px-1">
+                <button type="button" className="flex h-11 w-11 shrink-0 items-center justify-center text-slate-400" aria-label={`Drag ${item.label}`}><GripIcon /></button>
+                <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-100">{item.label}</span>
+                <button type="button" className="flex h-11 w-11 items-center justify-center rounded-full text-slate-300 disabled:opacity-30" aria-label={`Move ${item.label} up`} disabled={!on || index === 0} onClick={() => { if (index > 0) { const next = [...layout]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; void saveLayout(next) } }}><Chevron direction="up" /></button>
+                <button type="button" className="flex h-11 w-11 items-center justify-center rounded-full text-slate-300 disabled:opacity-30" aria-label={`Move ${item.label} down`} disabled={!on || index === layout.length - 1} onClick={() => { if (index >= 0 && index < layout.length - 1) { const next = [...layout]; [next[index + 1], next[index]] = [next[index], next[index + 1]]; void saveLayout(next) } }}><Chevron direction="down" /></button>
+                <span className="flex h-11 w-11 items-center justify-center"><RowSwitch label={`Show ${item.label}`} checked={on} onChange={(next) => void saveLayout(next ? [...layout, item.id] : layout.filter((id) => id !== item.id))} /></span>
               </div>
             )
           })}
-          <button type="button" className="min-h-11 text-sm text-slate-300" onClick={() => void saveLayout([...QUICK_DEFAULT])}>Reset to default</button>
         </div>
       )}
 
@@ -385,18 +395,15 @@ function GearIcon() {
 
 function Control({ label, state, active, icon, onClick }: { label: string; state: string | null; active: boolean; icon: ReactNode; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} aria-label={state == null ? `${label}, unknown` : `${label}, ${state}`} className="flex w-24 flex-col items-center gap-2">
+    <button type="button" onClick={onClick} aria-label={state == null ? `${label}, unknown` : `${label}, ${state}`} className="flex w-full flex-col items-center gap-2">
       <span className={`flex h-[4.5rem] w-[4.5rem] items-center justify-center rounded-[1.6rem] transition active:scale-95 ${active ? "bg-blue-500 text-white shadow-[0_0_28px_rgba(59,130,246,0.55)]" : "bg-white/[0.06] text-slate-300"}`}>
         {icon}
       </span>
       <span className="text-sm font-medium text-slate-100">{label}</span>
       {state == null ? (
-        <span className="text-center leading-tight">
-          <span className="block text-lg font-semibold text-slate-500">—</span>
-          <span className="block text-xs text-slate-500">Unknown</span>
-        </span>
+        <span className="h-5 text-sm text-slate-500" aria-label="unknown">—</span>
       ) : (
-        <span className={`whitespace-nowrap ${state.includes("…") ? "text-xs" : "text-sm"} ${active ? "text-blue-300" : "text-slate-400"}`}>{state}</span>
+        <span className={`h-5 whitespace-nowrap ${state.includes("…") ? "text-xs" : "text-sm"} ${active ? "control-state-on" : "text-slate-400"}`}>{state}</span>
       )}
     </button>
   )
@@ -427,18 +434,34 @@ function Confirm({ title, detail, confirm, phase, note, onCancel, onConfirm }: {
 }
 
 function iconFor(id: string) {
-  const path = id === "sentry" ? "M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6l-7-3Z"
-    : id === "charge_port" || id === "charging" ? "M8 8h8v5a4 4 0 0 1-8 0V8ZM12 17v3"
-    : id === "windows" ? "M4 10h16M4 14h16M8 6v12M16 6v12"
-    : id === "frunk" || id === "trunk" ? "M4 14h16v4H4zM6 14V9h12v5"
-    : id === "flash" ? "M13 2 4 14h7l-1 8 9-12h-7l1-8Z"
-    : id === "honk" ? "M4 10v4h4l5 4V6L8 10H4Z"
-    : id === "media" ? "M8 6v12l10-6L8 6Z"
-    : id === "wake" ? "M12 3v4M12 17v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8"
-    : "M12 3v10M8 7.5A4 4 0 1 0 12 16a4 4 0 1 0 4-8.5"
+  const common = { fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const }
   return (
-    <svg viewBox="0 0 24 24" className="h-7 w-7" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
-      <path d={path} strokeLinecap="round" strokeLinejoin="round" />
+    <svg viewBox="0 0 24 24" className="h-7 w-7" aria-hidden>
+      {id === "sentry" && <path {...common} d="M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6l-7-3Z" />}
+      {(id === "charge_port" || id === "charging") && <><path {...common} d="M9 7h6v4a3 3 0 0 1-6 0V7Z" /><path {...common} d="M10 7V4M14 7V4M12 14v3" /></>}
+      {id === "windows" && <><rect {...common} x="4" y="6" width="16" height="12" rx="2" /><path {...common} d="M4 12h16M12 6v6" /></>}
+      {(id === "frunk" || id === "trunk") && <><path {...common} d="M4 16h16v3H4z" /><path {...common} d="M6 16 8 9h8l2 7" /></>}
+      {id === "flash" && <path {...common} d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" />}
+      {id === "honk" && <path {...common} d="M4 10v4h4l5 4V6L8 10H4Z" />}
+      {id === "media" && <path {...common} d="M8 6v12l10-6L8 6Z" />}
+      {id === "wake" && <><circle {...common} cx="12" cy="12" r="4" /><path {...common} d="M12 3v2M12 19v2M3 12h2M19 12h2" /></>}
+      {id === "climate" && <><path {...common} d="M12 3v8" /><path {...common} d="M8 8a4 4 0 1 0 4 7 4 4 0 1 0 4-7" /></>}
+    </svg>
+  )
+}
+
+function GripIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor" aria-hidden>
+      {[6, 12, 18].flatMap((y) => [8, 16].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.4" />))}
+    </svg>
+  )
+}
+
+function Chevron({ direction }: { direction: "up" | "down" }) {
+  return (
+    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+      <path d={direction === "up" ? "M6 14l6-6 6 6" : "M6 10l6 6 6-6"} strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }

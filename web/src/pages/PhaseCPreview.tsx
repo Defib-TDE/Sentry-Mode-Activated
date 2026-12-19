@@ -1,8 +1,11 @@
 import { useState } from "react"
+import { useSearchParams } from "react-router-dom"
 import { CarControls } from "@/components/dashboard/CarControls"
-import { BluetoothRows } from "@/components/settings/areas/car/BluetoothRows"
+import { ClimateSheet } from "@/components/dashboard/ClimateSheet"
+import { KeyRoleSummary } from "@/components/settings/areas/car/BluetoothRows"
 import FootageArea from "@/pages/settings/areas/FootageArea"
 import { SettingsShellContext } from "@/pages/settings/shellContext"
+import { seedDraft } from "@/lib/settings/configDraft"
 import type { ClimateLive } from "@/lib/climateLive"
 
 const live: ClimateLive = {
@@ -18,49 +21,72 @@ const live: ClimateLive = {
   overheat: "fan",
 }
 
-/** Local-only gallery for screenshots. It is not linked from the app. */
-export default function PhaseCPreview() {
-  const [owner, setOwner] = useState(false)
-  return (
-    <div className="space-y-8 p-4">
-      <section id="quick-row">
-        <CarControls hvacOn shiftState="Park" sentryMode="Off" portOpen={false} setpointC={21} climate={live} />
-      </section>
-      <section id="archive">
-        <SettingsShellContext.Provider value={{ status: null, refreshStatus: async () => {}, version: null, hostname: null, runSetup: () => {}, setupBusy: false, travelModeRequested: false, clearTravelModeRequest: () => {} }}>
-          <FootageArea />
-        </SettingsShellContext.Provider>
-      </section>
-      <section id="key-role">
-        <button type="button" className="mb-3 min-h-11 rounded-full bg-white/10 px-4 text-sm text-slate-100" onClick={() => setOwner((value) => !value)}>{owner ? "Show Driver" : "Show Owner warning"}</button>
-        <PreviewKey owner={owner} />
-        <BluetoothRows />
-      </section>
-    </div>
-  )
+seedDraft({
+  ARCHIVE_SYSTEM: "none",
+  ARCHIVE_RECENTCLIPS: "false",
+  ARCHIVE_RECENTCLIPS_DRIVING_ONLY: "false",
+  ARCHIVE_SAVEDCLIPS: "true",
+  ARCHIVE_SENTRYCLIPS: "true",
+  ARCHIVE_TRACKMODECLIPS: "true",
+  CAM_SIZE: "48G",
+  MUSIC_SIZE: "0",
+  LIGHTSHOW_SIZE: "0",
+  BOOMBOX_SIZE: "0",
+  TEMPERATURE_UNIT: "F",
+})
+
+const shell = {
+  status: null,
+  refreshStatus: async () => {},
+  version: "2026.50.22d",
+  hostname: null,
+  runSetup: () => {},
+  setupBusy: false,
+  travelModeRequested: false,
+  clearTravelModeRequest: () => {},
 }
 
-function PreviewKey({ owner }: { owner: boolean }) {
+/** Local-only gallery. Not linked, and not included in a production build. */
+export default function PhaseCPreview() {
+  const [params] = useSearchParams()
+  const screen = params.get("screen") ?? "quick"
+  const [ownerOpen, setOwnerOpen] = useState(params.get("dialog") === "owner")
   return (
-    <div className="glass-card mb-4 px-4 py-3">
-      <div className="flex items-start justify-between">
-        <div>
-          <p className="text-sm font-medium text-slate-100">Key role · {owner ? "Owner" : "Driver"}</p>
-          <p className="mt-1 text-xs text-slate-400">Paired and working · last command {owner ? "2:14 PM" : "8:02 PM"}</p>
+    <div className="mx-auto w-full max-w-5xl p-4">
+      {screen === "quick" && <CarControls hvacOn shiftState="Park" sentryMode="Off" portOpen={false} setpointC={21.1} climate={live} />}
+      {screen === "edit" && <CarControls hvacOn shiftState="Park" sentryMode="Off" portOpen={false} setpointC={21.1} climate={live} startEditing />}
+      {screen === "climate" && (
+        <div className="glass-card p-5">
+          <h2 className="mb-3 text-xl font-semibold text-slate-50">Climate</h2>
+          <ClimateSheet
+            live={live} shown={70} unit="°F" unitsLoaded tempF cabinC={21.1} hvacOn phase="ask" note={null}
+            onStep={() => {}} onCabin={() => {}} onTurnOn={() => {}} onTurnOff={() => {}}
+            onSeat={() => {}} onCool={() => {}} onWheel={() => {}} onDefrost={() => {}} onKeeper={() => {}} onOverheat={() => {}}
+          />
         </div>
-        <span className="inline-flex h-6 w-6 items-center justify-center rounded-full text-sm text-emerald-300" aria-label="Working">✓</span>
-      </div>
-      {owner && <p className="mt-2 text-xs leading-relaxed text-amber-200">This key is Owner. Driver is enough for the dashboard and does not manage other keys. Re-pair as Driver when you are ready. The current pairing is left as it is.</p>}
-      {owner && (
-        <div className="fixed inset-0 z-[900] flex items-end justify-center bg-black/60 p-4 sm:items-center">
-          <div role="dialog" aria-labelledby="owner-key-title" className="glass-card w-full max-w-md rounded-3xl p-5">
-            <h3 id="owner-key-title" className="text-lg font-semibold text-slate-50">Pair as Owner?</h3>
-            <p className="mt-2 text-sm leading-relaxed text-slate-300">An Owner key can manage the other keys on the car. Driver is enough for climate, charging, Sentry, and the dashboard controls. Use Owner only if the car refuses a command.</p>
-            <div className="mt-4 flex gap-2">
-              <button type="button" className="min-h-11 flex-1 rounded-full bg-white/10 text-sm text-slate-100">Keep Driver</button>
-              <button type="button" className="min-h-11 flex-1 rounded-full bg-amber-500 text-sm font-semibold text-slate-950">Pair as Owner</button>
+      )}
+      {screen === "archive" && (
+        <SettingsShellContext.Provider value={shell}>
+          <FootageArea />
+        </SettingsShellContext.Provider>
+      )}
+      {screen === "key" && (
+        <div className="mx-auto max-w-lg space-y-3">
+          <KeyRoleSummary role="driver" paired working last="Climate · 8:02 PM" />
+          <button type="button" className="min-h-11 rounded-full px-4 text-sm font-semibold text-white" style={{ background: "var(--color-accent)" }}>Re-pair as Driver</button>
+          <button type="button" className="min-h-11 text-sm font-medium text-amber-700" onClick={() => setOwnerOpen(true)}>Pair as Owner instead</button>
+          {ownerOpen && (
+            <div className="fixed inset-0 z-[900] flex items-end justify-center bg-black/50 p-4 sm:items-center">
+              <div role="dialog" aria-labelledby="owner-key-title" className="glass-card w-full max-w-md rounded-3xl p-5">
+                <h3 id="owner-key-title" className="text-lg font-semibold text-slate-50">Pair as Owner?</h3>
+                <p className="mt-2 text-sm leading-relaxed text-slate-600">An Owner key can manage the other keys on the car. Driver is enough for climate, charging, Sentry, and the dashboard controls. Use Owner only if the car refuses a command.</p>
+                <div className="mt-4 flex gap-2">
+                  <button type="button" className="min-h-11 flex-1 rounded-full bg-white/10 text-sm text-slate-100" onClick={() => setOwnerOpen(false)}>Keep Driver</button>
+                  <button type="button" className="min-h-11 flex-1 rounded-full bg-amber-500 text-sm font-semibold text-slate-950">Pair as Owner</button>
+                </div>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
     </div>

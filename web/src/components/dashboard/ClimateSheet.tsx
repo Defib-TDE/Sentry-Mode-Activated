@@ -31,7 +31,7 @@ export function ClimateSheet({
   const cool = live?.cool ?? {}
   const visibleSeats = SEATS.filter((id) => seats[id] != null || (id === "fl" || id === "fr") && cool[id] != null)
   return (
-    <div className="max-h-[70vh] space-y-3 overflow-y-auto pr-1">
+    <div className="space-y-2">
       <Card title="Cabin">
         <div className="flex items-center justify-center gap-3">
           <Step onClick={() => onStep(-1)} label="Lower temperature" disabled={!unitsLoaded || phase === "sending"} />
@@ -50,19 +50,21 @@ export function ClimateSheet({
 
       {visibleSeats.length > 0 && (
         <Card title="Seats">
-          <div className="mx-auto grid max-w-sm grid-cols-6 gap-2">
-            {visibleSeats.map((id) => (
-              <Seat
-                key={id}
-                id={id}
-                heat={seats[id]}
-                cool={id === "fl" || id === "fr" ? cool[id] : undefined}
-                onHeat={() => onSeat(id, nextLevel(seats[id]))}
-                onCool={() => { if (id === "fl" || id === "fr") onCool(id, nextLevel(cool[id])) }}
-              />
-            ))}
+          <div className="mx-auto max-w-sm space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              {(["fl", "fr"] as const).filter((id) => visibleSeats.includes(id)).map((id) => (
+                <Seat key={id} id={id} heat={seats[id]} cool={cool[id]} onHeat={() => onSeat(id, nextLevel(seats[id]))} onCool={() => onCool(id, nextLevel(cool[id]))} />
+              ))}
+            </div>
+            {visibleSeats.some((id) => id === "rl" || id === "rc" || id === "rr") && (
+              <div className="grid grid-cols-3 gap-2">
+                {(["rl", "rc", "rr"] as const).filter((id) => visibleSeats.includes(id)).map((id) => (
+                  <Seat key={id} id={id} heat={seats[id]} onHeat={() => onSeat(id, nextLevel(seats[id]))} />
+                ))}
+              </div>
+            )}
           </div>
-          <p className="mt-2 text-center text-[11px] text-slate-500">Tap a seat to step the heat. Front seats can cool.</p>
+          <p className="mt-2 text-center text-xs text-slate-500">Tap a seat to step the heat. Front seats can cool.</p>
         </Card>
       )}
 
@@ -103,8 +105,8 @@ function nextLevel(current: number | undefined): number {
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
-      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">{title}</h3>
+    <section className="rounded-2xl border border-white/10 bg-black/[0.03] p-2.5">
+      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</h3>
       {children}
     </section>
   )
@@ -114,17 +116,17 @@ function Step({ onClick, label, disabled }: { onClick: () => void; label: string
   return <button type="button" aria-label={label} disabled={disabled} onClick={onClick} className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-xl text-slate-100 disabled:opacity-40">{label.startsWith("Lower") ? "–" : "+"}</button>
 }
 
-function Seat({ id, heat, cool, onHeat, onCool }: { id: SeatId; heat?: number; cool?: number; onHeat: () => void; onCool: () => void }) {
-  const span = id === "rc" ? "col-span-2" : "col-span-3"
+function Seat({ id, heat, cool, onHeat, onCool }: { id: SeatId; heat?: number; cool?: number; onHeat: () => void; onCool?: () => void }) {
   return (
-    <div className={`${span} flex flex-col items-center gap-1`}>
-      <button type="button" onClick={onHeat} className="flex min-h-11 w-full flex-col items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] px-2 py-1 transition active:scale-[0.98]" aria-label={`${SEAT_LABEL[id]} heat ${heat ?? 0}`}>
-        <span className="text-[11px] text-slate-300">{SEAT_LABEL[id]}</span>
+    <div className="flex min-h-[4.5rem] flex-col items-stretch justify-center gap-1 rounded-2xl border border-white/10 bg-white/[0.04] px-2 py-2">
+      <button type="button" onClick={onHeat} className="flex min-h-11 flex-col items-center justify-center" aria-label={`${SEAT_LABEL[id]} heat ${heat ?? 0}`}>
+        <span className="text-xs font-medium text-slate-200">{SEAT_LABEL[id]}</span>
         <Bars level={heat ?? 0} cool={false} />
       </button>
-      {cool != null && (
-        <button type="button" onClick={onCool} className="min-h-11 w-full rounded-xl text-[11px] text-sky-200" aria-label={`${SEAT_LABEL[id]} cool ${cool}`}>
-          Cool <Bars level={cool} cool />
+      {cool != null && onCool && (
+        <button type="button" onClick={onCool} className="seat-cool flex min-h-11 flex-col items-center justify-center text-[11px] font-medium" aria-label={`${SEAT_LABEL[id]} cool ${cool}`}>
+          Cool
+          <Bars level={cool} cool />
         </button>
       )}
     </div>

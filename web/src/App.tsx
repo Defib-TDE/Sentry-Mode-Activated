@@ -325,9 +325,11 @@ function AppContent() {
             <Route path="/health" element={<Health />} />
             <Route path="/more" element={<More />} />
             {import.meta.env.DEV && PreviewEnergy && <Route path="/preview/energy" element={<PreviewEnergy />} />}
-            {import.meta.env.DEV && PhaseCPreview && <Route path="/preview/phase-c" element={<PhaseCPreview />} />}
             {import.meta.env.DEV && PreviewHealth && <Route path="/preview/health" element={<PreviewHealth />} />}
           </Route>
+          {import.meta.env.DEV && PhaseCPreview && (
+            <Route path="/preview/phase-c" element={<PhaseCPreview />} />
+          )}
           {import.meta.env.DEV && PreviewCharging && (
             <Route path="/preview/charging" element={<PreviewCharging />} />
           )}

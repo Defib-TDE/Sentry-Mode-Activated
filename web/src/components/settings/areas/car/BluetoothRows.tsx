@@ -5,6 +5,23 @@ import { configDraft } from "@/lib/settings/configDraft"
 import { wsClient } from "@/lib/ws"
 
 /** Bluetooth car data on or off (`BLE_ENABLED`), saved now as the Pi's own switch does. */
+export function KeyRoleSummary({ role, paired, working, last }: { role: "driver" | "owner" | null; paired: boolean; working: boolean; last: string | null }) {
+  const roleLabel = role === "driver" ? "Driver" : role === "owner" ? "Owner" : "Not recorded"
+  return (
+    <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-sm font-semibold text-slate-100">Key role · {roleLabel}</p>
+          <p className="mt-1 text-sm text-slate-500">{paired ? "Paired" : "Not paired"}{working ? " and working" : ""}{last ? ` · last command ${last}` : ""}</p>
+        </div>
+        {working && <span className="mt-0.5 inline-flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500/20 text-sm font-semibold text-emerald-600" aria-label="Working">✓</span>}
+      </div>
+      {role === "owner" && <p className="owner-note mt-2 text-sm leading-relaxed">This key is Owner. Driver is enough for the dashboard and does not manage other keys. Re-pair as Driver when you are ready. The current pairing is left as it is.</p>}
+      {role === "driver" && <p className="mt-2 text-sm leading-relaxed text-slate-500">Keep Accessory Power and the charge schedules use this same login. If the car refuses one, the command says so.</p>}
+    </div>
+  )
+}
+
 function KeyRoleCard() {
   const [role, setRole] = useState<string | null>(null)
   const [paired, setPaired] = useState(false)
@@ -24,19 +41,11 @@ function KeyRoleCard() {
     })
     return () => { stop = true }
   }, [])
-  const roleLabel = role === "driver" ? "Driver" : role === "owner" ? "Owner" : "Not recorded"
   const when = last?.ts ? new Date(last.ts * 1000).toLocaleString() : null
+  const known = role === "driver" || role === "owner" ? role : null
   return (
     <div className="settings-flat border-t border-white/[0.06] px-4 py-3">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-sm font-medium text-slate-100">Key role · {roleLabel}</p>
-          <p className="mt-1 text-xs text-slate-400">{paired ? "Paired" : "Not paired"}{ok ? " and working" : ""}{when ? ` · last command ${when}` : ""}</p>
-        </div>
-        {ok && <span className="mt-1 inline-flex h-6 w-6 items-center justify-center rounded-full text-sm text-emerald-300" style={{ background: "color-mix(in srgb, #34d399 25%, transparent)" }} aria-label="Working">✓</span>}
-      </div>
-      {role === "owner" && <p className="mt-2 text-xs leading-relaxed text-amber-200">This key is Owner. Driver is enough for the dashboard and does not manage other keys. Re-pair as Driver when you are ready. The current pairing is left as it is.</p>}
-      {role === "driver" && <p className="mt-2 text-xs leading-relaxed text-slate-500">Keep Accessory Power and the charge schedules use this same login. If the car refuses one, the command says so.</p>}
+      <KeyRoleSummary role={known} paired={paired} working={ok} last={when} />
     </div>
   )
 }
