@@ -61,7 +61,7 @@ pub fn unmount_allowed(target: &str) -> bool {
 /// Install the helper and the mnt-cam drop-in when this process can write
 /// the root. Missing directories and a read-only root are left alone.
 pub fn install() {
-    if !is_root() {
+    if !unmount_allowed("/mnt/cam") || !is_root() {
         return;
     }
     let _rw = sentryusb_config::rootfs::WritableRoot::acquire();
