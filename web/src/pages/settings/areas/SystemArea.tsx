@@ -14,6 +14,18 @@ import { useSetting, useTypedSetting } from "@/lib/settings/configDraft"
 import { useUnits } from "@/lib/units"
 import { useSettingsShell } from "../shellContext"
 
+export function ViewerHttp2Row() {
+  const setting = useSetting("VIEWER_HTTP2")
+  const off = ["false", "no", "0", "off"].includes(setting.value.toLowerCase())
+  return (
+    <SettingRow settingKey="VIEWER_HTTP2" label="Secure multi-camera viewer"
+      hint="On unless you turn it off. The six camera streams then share one secure connection on port 8443. If that connection cannot be opened, playback stays on the one you are using. The proxy already listening on port 443 keeps running.">
+      <RowSwitch label="Secure multi-camera viewer" checked={!off} disabled={!setting.ready}
+        onChange={(next) => setting.set(next ? "true" : "false")} />
+    </SettingRow>
+  )
+}
+
 function FlagRow({ settingKey, label, hint }: { settingKey: string; label: string; hint?: string }) {
   const setting = useSetting(settingKey)
   const on = ["true", "yes", "1", "on"].includes((setting.value || "").toLowerCase())
@@ -117,6 +129,10 @@ export default function SystemArea() {
             <RowButton disabled={tools.toggling} onClick={() => { void tools.toggleUsb() }}>{tools.usbLabel}</RowButton>
           </div>
         </SettingRow>
+      </SettingsGroup>
+
+      <SettingsGroup title="Viewer">
+        <ViewerHttp2Row />
       </SettingsGroup>
 
       <PiExtras />

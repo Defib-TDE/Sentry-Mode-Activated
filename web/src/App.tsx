@@ -43,6 +43,7 @@ const More = lazy(() => import("@/pages/More"))
 const Login = lazy(() => import("@/pages/Login"))
 const PreviewEnergy = import.meta.env.DEV ? lazy(() => import("@/pages/PreviewEnergy")) : null
 const PhaseCPreview = import.meta.env.DEV ? lazy(() => import("@/pages/PhaseCPreview")) : null
+const PhaseDPreview = import.meta.env.DEV ? lazy(() => import("@/pages/PhaseDPreview")) : null
 const PreviewHealth = import.meta.env.DEV ? lazy(() => import("@/pages/PreviewHealth")) : null
 
 type AppState = "loading" | "setup" | "configuring" | "finalizing" | "ready" | "setup_error"
@@ -329,6 +330,9 @@ function AppContent() {
           </Route>
           {import.meta.env.DEV && PhaseCPreview && (
             <Route path="/preview/phase-c" element={<PhaseCPreview />} />
+          )}
+          {import.meta.env.DEV && PhaseDPreview && (
+            <Route path="/preview/phase-d" element={<PhaseDPreview />} />
           )}
           {import.meta.env.DEV && PreviewCharging && (
             <Route path="/preview/charging" element={<PreviewCharging />} />

@@ -61,6 +61,7 @@ pub mod storage_repair;
 pub mod profile;
 pub mod wifi_firmware;
 pub mod integration;
+pub mod viewer_http2;
 
 pub use auth::{AuthState, init_auth};
 pub use router::build_router;
