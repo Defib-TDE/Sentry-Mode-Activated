@@ -970,6 +970,9 @@ pub async fn current_charging(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or_default();
+    if crate::ble::confirmation_pending() {
+        invalidate_latest_charge();
+    }
     let snapshot = LATEST_CHARGE_CACHE
         .get((), move || {
         store.with_read_conn(|conn| -> rusqlite::Result<ChargeSnapshot> {
