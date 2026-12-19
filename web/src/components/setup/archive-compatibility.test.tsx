@@ -92,16 +92,15 @@ test("driving-only belongs to Recent Clips, before Track Mode, and remains opt-i
           if (driving !== undefined) data.ARCHIVE_RECENTCLIPS_DRIVING_ONLY = driving
           win.document.body.innerHTML = renderToStaticMarkup(createElement(ArchiveStep, { data, onChange() {}, onBatchChange() {} }))
           const labels = [...win.document.querySelectorAll("label")]
-          const driveLabel = labels.find(node => node.textContent.trim() === "Only Recent Clips from driving")
-          if (system === "none" || recent === "false") { assert.equal(driveLabel, undefined); continue }
-          assert.ok(driveLabel)
-          const recentLabel = labels.find(node => node.textContent.trim() === "Recent Clips")!
-          const trackLabel = labels.find(node => node.textContent.trim() === "Track Mode Clips")!
-          assert.ok(recentLabel.parentElement!.contains(driveLabel), "the child control belongs to Recent Clips")
-          assert.ok(!trackLabel.parentElement!.contains(driveLabel), "it must not appear under Track Mode")
-          assert.ok(labels.indexOf(recentLabel) < labels.indexOf(driveLabel))
-          assert.ok(labels.indexOf(driveLabel) < labels.indexOf(trackLabel))
-          assert.equal(driveLabel.querySelector("input")!.checked, driving === "true")
+          const drive = [...win.document.querySelectorAll("button")].find(node => node.textContent?.trim() === "Driving only")
+          if (system === "none") { assert.equal(drive, undefined); continue }
+          assert.ok(drive)
+          const recentLabel = labels.find(node => node.textContent?.includes("Dashcam buffer"))!
+          const trackLabel = labels.find(node => node.textContent?.includes("Track Mode"))!
+          assert.ok(recentLabel.compareDocumentPosition(drive) & 4)
+          assert.ok(drive.compareDocumentPosition(trackLabel) & 4)
+          if (recent === "false") assert.equal((drive as HTMLButtonElement).disabled, true)
+          else assert.equal(drive.getAttribute("aria-pressed"), driving === "true" ? "true" : "false")
         }
       }
     }

@@ -23,8 +23,8 @@ async function setup() {
 }
 
 for (const scenario of [
-  { name: 'Owner by default', driver: false, installed: true, paired: false },
-  { name: 'experimental Driver', driver: true, installed: true, paired: false },
+  { name: 'Owner after confirmation', driver: false, installed: true, paired: false },
+  { name: 'Driver by default', driver: true, installed: true, paired: false },
   { name: 'Driver after asynchronous installation', driver: true, installed: false, paired: false },
   { name: 'Driver when re-pairing', driver: true, installed: true, paired: true },
 ]) {
@@ -55,21 +55,20 @@ for (const scenario of [
     }
     try {
       await act(async () => dom.root.render(createElement(StrictMode, {}, createElement(BlePairButton))))
-      const toggle = dom.container.querySelector('input[role="switch"]')! as unknown as HTMLInputElement
-      assert.equal(toggle.checked, false)
-      assert.equal(dom.container.querySelector('#ble-driver-key-help'), null)
-      assert.equal(toggle.hasAttribute('aria-describedby'), false)
-      await act(async () => toggle.click())
-      assert.match(dom.container.querySelector('#ble-driver-key-help')!.textContent, /Some vehicle functions may be restricted/)
-      assert.equal(toggle.getAttribute('aria-describedby'), 'ble-driver-key-help')
-      await act(async () => toggle.click())
-      assert.equal(dom.container.querySelector('#ble-driver-key-help'), null)
-      if (scenario.driver) await act(async () => toggle.click())
-      assert.deepEqual(writes, [], 'changing the selection must not initiate pairing')
-      const label = scenario.paired ? 'Re-pair' : scenario.installed ? 'Pair BLE' : 'Install + Pair'
-      const pair = [...dom.container.querySelectorAll('button')].find(button => button.textContent.trim() === label)!
+      if (!scenario.driver) {
+        const instead = [...dom.container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Pair as Owner instead")!
+        await act(async () => instead.click())
+        const confirm = [...dom.container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Pair as Owner")!
+        await act(async () => confirm.click())
+      }
+      assert.deepEqual(writes, [], "choosing a role must not initiate pairing")
+      const label = scenario.paired
+        ? (scenario.driver ? "Re-pair as Driver" : "Re-pair as Owner")
+        : scenario.installed
+          ? (scenario.driver ? "Pair as Driver" : "Pair as Owner")
+          : (scenario.driver ? "Install + pair as Driver" : "Install + pair as Owner")
+      const pair = [...dom.container.querySelectorAll("button")].find((button) => button.textContent?.trim() === label)!
       await act(async () => pair.click())
-      assert.equal(toggle.disabled, true, 'role is frozen during installation/pairing')
       if (!scenario.installed) {
         assert.deepEqual(writes.map(write => write.url), ['/api/system/ble-install'])
         await act(async () => handlers.get('ble_install_status')!({ status: 'done' }))
@@ -155,7 +154,7 @@ test('BLE read failures stay retryable, stale mount reads cannot disable pairing
       reads('/api/system/ble-status?quick=true')[0].resolve(Response.json({ status: 'not_paired' }))
       reads('/api/system/ble-adapters')[0].resolve(Response.json({ ...adapters, current: 'hci0' }))
     })
-    assert.equal(button('Re-pair').disabled, false)
+    assert.equal(button('Re-pair as Driver').disabled, false)
     assert.doesNotMatch(dom.container.textContent, /BLE is disabled/)
     const external = [...dom.container.querySelectorAll('button')].find(item => item.textContent.includes('USB Bluetooth dongle'))!
     assert.equal(external.disabled, true, 'stale adapter read must not replace the current selection')

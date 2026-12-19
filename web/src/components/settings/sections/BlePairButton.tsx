@@ -139,7 +139,8 @@ export function BlePairButton() {
   const [adapterReadError, setAdapterReadError] = useState<string | null>(null)
   const [clockStatus, setClockStatus] = useState<ClockStatusResp | null>(null)
   const [vinRevealed, setVinRevealed] = useState(false)
-  const [driverKey, setDriverKey] = useState(false)
+  const [driverKey, setDriverKey] = useState(true)
+  const [ownerOpen, setOwnerOpen] = useState(false)
   // Freeze the choice at Pair, including when installation completes later.
   const pendingDriverKey = useRef(false)
 
@@ -660,10 +661,10 @@ export function BlePairButton() {
     if (bleState === "initiating") return "Starting..."
     if (bleState === "waiting") return "Waiting for keycard..."
     if (bleState === "polling") return "Pairing..."
-    if (bleState === "paired") return "Re-pair"
+    if (bleState === "paired") return driverKey ? "Re-pair as Driver" : "Re-pair as Owner"
     if (bleState === "error") return "Retry"
-    if (bleState === "needs_install") return "Install + Pair"
-    return "Pair BLE"
+    if (bleState === "needs_install") return driverKey ? "Install + pair as Driver" : "Install + pair as Owner"
+    return driverKey ? "Pair as Driver" : "Pair as Owner"
   })()
 
   const buttonDisabled =
@@ -729,28 +730,25 @@ export function BlePairButton() {
       </label>
 
       <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
-        <label className="flex items-center justify-between gap-3 text-xs text-slate-200">
-          <span>Pair as Driver key <span className="text-amber-400">(experimental)</span></span>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={driverKey}
-            onChange={(event) => setDriverKey(event.target.checked)}
-            disabled={isActive || bleState === "loading" || bleState === "disabled"}
-            aria-describedby={driverKey ? "ble-driver-key-help" : undefined}
-            className="toggle-switch shrink-0 disabled:opacity-50"
-          />
-        </label>
-        {driverKey && (
-          <p id="ble-driver-key-help" className="mt-2 text-xs leading-relaxed text-slate-400">
-            Some vehicle functions may be restricted. Already paired? Remove the Sentry USB
-            key from the car's Locks screen, then pair again as Driver.
-          </p>
-        )}
+        <p className="text-xs leading-relaxed text-slate-300">New pairings use a Driver key. It runs the dashboard controls, and the car does not treat the Pi as a phone key.</p>
         <p className="mt-2 text-xs leading-relaxed text-slate-500">
-          The car lists this Pi as Unknown key. Pairing can mark it as a cloud key and as Driver or Owner, but the request has no name, so this screen cannot set SentryUSB as the label. If that key on the car's Locks screen offers a rename, set it there.
+          The car lists this Pi as Unknown key. The pairing request has no name field, so this screen cannot set SentryUSB as the label. If that key on the car's Locks screen offers a rename, set it there.
         </p>
+        <button type="button" className="mt-3 min-h-11 text-xs font-medium text-amber-300" onClick={() => setOwnerOpen(true)} disabled={isActive || bleState === "loading" || bleState === "disabled"}>Pair as Owner instead</button>
+        {!driverKey && <p className="mt-2 text-xs text-amber-300">The next pairing will be an Owner key.</p>}
       </div>
+      {ownerOpen && (
+        <div className="fixed inset-0 z-[900] flex items-end justify-center bg-black/60 p-4 sm:items-center" role="presentation" onClick={() => setOwnerOpen(false)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="owner-key-title" className="glass-card w-full max-w-md rounded-3xl p-5" onClick={(event) => event.stopPropagation()}>
+            <h3 id="owner-key-title" className="text-lg font-semibold text-slate-50">Pair as Owner?</h3>
+            <p className="mt-2 text-sm leading-relaxed text-slate-300">An Owner key can manage the other keys on the car. Driver is enough for climate, charging, Sentry, and the dashboard controls. Use Owner only if the car refuses a command.</p>
+            <div className="mt-4 flex gap-2">
+              <button type="button" className="min-h-11 flex-1 rounded-full bg-white/10 text-sm text-slate-100" onClick={() => { setDriverKey(true); setOwnerOpen(false) }}>Keep Driver</button>
+              <button type="button" className="min-h-11 flex-1 rounded-full bg-amber-500 text-sm font-semibold text-slate-950" onClick={() => { setDriverKey(false); setOwnerOpen(false) }}>Pair as Owner</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <p
         className={cn(

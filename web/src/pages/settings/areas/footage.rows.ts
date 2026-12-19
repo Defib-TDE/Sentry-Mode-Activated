@@ -7,11 +7,11 @@ const STORAGE = "Storage"
 const ADVANCED = "Advanced"
 
 export const rows: SearchRow[] = [
-  { id: "ARCHIVE_RECENTCLIPS", label: "Recent clips", group: SAVED, keywords: "recentclips archive" },
-  { id: "ARCHIVE_RECENTCLIPS_DRIVING_ONLY", label: "Only Recent Clips from driving", group: SAVED, keywords: "parked" },
-  { id: "ARCHIVE_SAVEDCLIPS", label: "Saved clips", group: SAVED, keywords: "savedclips archive" },
-  { id: "ARCHIVE_SENTRYCLIPS", label: "Sentry clips", group: SAVED, keywords: "sentryclips archive" },
-  { id: "ARCHIVE_TRACKMODECLIPS", label: "Track Mode clips", group: SAVED, keywords: "trackmode archive" },
+  { id: "ARCHIVE_RECENTCLIPS", label: "Dashcam buffer (last ~hour)", group: SAVED, keywords: "recentclips archive buffer hour" },
+  { id: "ARCHIVE_RECENTCLIPS_DRIVING_ONLY", label: "Driving only", group: SAVED, keywords: "parked recent buffer" },
+  { id: "ARCHIVE_SAVEDCLIPS", label: "Saved clips", group: SAVED, keywords: "savedclips archive dashcam horn" },
+  { id: "ARCHIVE_SENTRYCLIPS", label: "Sentry clips", group: SAVED, keywords: "sentryclips archive parked alert" },
+  { id: "ARCHIVE_TRACKMODECLIPS", label: "Track Mode clips", group: SAVED, keywords: "trackmode archive performance" },
 
   { id: "ARCHIVE_SYSTEM", label: "Archive to", group: WHERE, keywords: "archive method nas nfs smb cifs rsync rclone none" },
   { id: "nfs-server", label: "NFS server", group: WHERE, keywords: "nas archive server" },

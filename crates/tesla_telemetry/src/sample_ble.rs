@@ -312,7 +312,55 @@ pub async fn sample_climate_ble(session: &PersistentSession) -> Result<ClimateRe
             let cls::OptionalSeatHeaterRight::SeatHeaterRight(n) = v;
             *n
         }),
+        seat_heater_rear_left: climate.optional_seat_heater_rear_left.as_ref().map(|v| {
+            let cls::OptionalSeatHeaterRearLeft::SeatHeaterRearLeft(n) = v;
+            *n
+        }),
+        seat_heater_rear_center: climate.optional_seat_heater_rear_center.as_ref().map(|v| {
+            let cls::OptionalSeatHeaterRearCenter::SeatHeaterRearCenter(n) = v;
+            *n
+        }),
+        seat_heater_rear_right: climate.optional_seat_heater_rear_right.as_ref().map(|v| {
+            let cls::OptionalSeatHeaterRearRight::SeatHeaterRearRight(n) = v;
+            *n
+        }),
+        seat_cool_left: climate.optional_seat_fan_front_left.as_ref().map(|v| {
+            let cls::OptionalSeatFanFrontLeft::SeatFanFrontLeft(n) = v;
+            *n
+        }),
+        seat_cool_right: climate.optional_seat_fan_front_right.as_ref().map(|v| {
+            let cls::OptionalSeatFanFrontRight::SeatFanFrontRight(n) = v;
+            *n
+        }),
+        steering_wheel_heater: climate.optional_steering_wheel_heater.as_ref().map(|v| {
+            let cls::OptionalSteeringWheelHeater::SteeringWheelHeater(b) = v;
+            *b
+        }),
+        auto_conditioning: climate.optional_is_auto_conditioning_on.as_ref().map(|v| {
+            let cls::OptionalIsAutoConditioningOn::IsAutoConditioningOn(b) = v;
+            *b
+        }),
+        auto_seat_left: climate.optional_auto_seat_climate_left.as_ref().map(|v| {
+            let cls::OptionalAutoSeatClimateLeft::AutoSeatClimateLeft(b) = v;
+            *b
+        }),
+        auto_seat_right: climate.optional_auto_seat_climate_right.as_ref().map(|v| {
+            let cls::OptionalAutoSeatClimateRight::AutoSeatClimateRight(b) = v;
+            *b
+        }),
+        keeper: keeper_name(&climate.climate_keeper_mode),
+        overheat: climate.optional_cabin_overheat_protection.as_ref().map(|v| {
+            use car_server::climate_state::CabinOverheatProtectionE as Cop;
+            let cls::OptionalCabinOverheatProtection::CabinOverheatProtection(n) = v;
+            match *n {
+                x if x == Cop::CabinOverheatProtectionOn as i32 => "on",
+                x if x == Cop::CabinOverheatProtectionFanOnly as i32 => "fan",
+                _ => "off",
+            }
+        }).map(str::to_string),
+        defrost_max: defrost_is_max(&climate.defrost_mode),
     };
+    let _ = write_climate_snapshot(&detail);
 
     Ok(ClimateResult {
         interior_temp_c,
@@ -329,6 +377,61 @@ pub async fn sample_climate_ble(session: &PersistentSession) -> Result<ClimateRe
 /// Emit a one-line summary of extended climate detail. Logged only when
 /// the experimental flag is on; lets a tester confirm the `ClimateState`
 /// fields decode correctly off a real car before they reach the UI.
+fn keeper_name(mode: &Option<car_server::climate_state::ClimateKeeperMode>) -> Option<String> {
+    use car_server::climate_state::climate_keeper_mode::Type;
+    let mode = mode.as_ref()?.r#type.as_ref()?;
+    Some(match mode {
+        Type::Unknown(_) => "unknown",
+        Type::Off(_) => "off",
+        Type::On(_) => "on",
+        Type::Dog(_) => "dog",
+        Type::Party(_) => "camp",
+    }.to_string())
+}
+
+fn defrost_is_max(mode: &Option<car_server::climate_state::DefrostMode>) -> Option<bool> {
+    use car_server::climate_state::defrost_mode::Type;
+    Some(matches!(mode.as_ref()?.r#type.as_ref()?, Type::Max(_)))
+}
+
+/// The climate sheet reads this file. A missing field means the car did not
+/// report that control, so the page hides it. No street, VIN, or coordinate.
+pub fn write_climate_snapshot(detail: &ClimateDetail) {
+    let mut seats = serde_json::Map::new();
+    let mut cool = serde_json::Map::new();
+    let mut auto_seat = serde_json::Map::new();
+    let put_i = |map: &mut serde_json::Map<String, serde_json::Value>, key: &str, value: Option<i32>| {
+        if let Some(value) = value { map.insert(key.into(), serde_json::json!(value)); }
+    };
+    let put_b = |map: &mut serde_json::Map<String, serde_json::Value>, key: &str, value: Option<bool>| {
+        if let Some(value) = value { map.insert(key.into(), serde_json::json!(value)); }
+    };
+    put_i(&mut seats, "fl", detail.seat_heater_left);
+    put_i(&mut seats, "fr", detail.seat_heater_right);
+    put_i(&mut seats, "rl", detail.seat_heater_rear_left);
+    put_i(&mut seats, "rc", detail.seat_heater_rear_center);
+    put_i(&mut seats, "rr", detail.seat_heater_rear_right);
+    put_i(&mut cool, "fl", detail.seat_cool_left);
+    put_i(&mut cool, "fr", detail.seat_cool_right);
+    put_b(&mut auto_seat, "fl", detail.auto_seat_left);
+    put_b(&mut auto_seat, "fr", detail.auto_seat_right);
+    let mut body = serde_json::Map::new();
+    if let Some(fan) = detail.fan_status { body.insert("fan".into(), serde_json::json!(fan)); }
+    if let Some(auto) = detail.auto_conditioning { body.insert("auto".into(), serde_json::json!(auto)); }
+    if let Some(on) = detail.front_defroster_on { body.insert("front_defrost".into(), serde_json::json!(on)); }
+    if let Some(on) = detail.rear_defroster_on { body.insert("rear_defrost".into(), serde_json::json!(on)); }
+    if let Some(on) = detail.defrost_max { body.insert("max_defrost".into(), serde_json::json!(on)); }
+    if let Some(on) = detail.steering_wheel_heater { body.insert("wheel".into(), serde_json::json!(on)); }
+    if let Some(mode) = &detail.keeper { body.insert("keeper".into(), serde_json::json!(mode)); }
+    if let Some(mode) = &detail.overheat { body.insert("overheat".into(), serde_json::json!(mode)); }
+    if !seats.is_empty() { body.insert("seats".into(), serde_json::Value::Object(seats)); }
+    if !cool.is_empty() { body.insert("cool".into(), serde_json::Value::Object(cool)); }
+    if !auto_seat.is_empty() { body.insert("auto_seat".into(), serde_json::Value::Object(auto_seat)); }
+    if let Ok(bytes) = serde_json::to_vec(&body) {
+        let _ = std::fs::write("/mutable/sentryusb-climate.json", bytes);
+    }
+}
+
 pub fn log_climate_detail(c: &ClimateResult) {
     let d = &c.detail;
     info!(

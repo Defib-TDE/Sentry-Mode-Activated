@@ -183,6 +183,18 @@ pub struct ClimateDetail {
     pub preconditioning: Option<bool>,
     pub seat_heater_left: Option<i32>,
     pub seat_heater_right: Option<i32>,
+    pub seat_heater_rear_left: Option<i32>,
+    pub seat_heater_rear_center: Option<i32>,
+    pub seat_heater_rear_right: Option<i32>,
+    pub seat_cool_left: Option<i32>,
+    pub seat_cool_right: Option<i32>,
+    pub steering_wheel_heater: Option<bool>,
+    pub auto_conditioning: Option<bool>,
+    pub auto_seat_left: Option<bool>,
+    pub auto_seat_right: Option<bool>,
+    pub keeper: Option<String>,
+    pub overheat: Option<String>,
+    pub defrost_max: Option<bool>,
 }
 
 // LocationResult was removed: standalone `state location` queries
