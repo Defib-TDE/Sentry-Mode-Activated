@@ -3,13 +3,14 @@ import { ErrorIcon, LoginIcon, ProgressActivityIcon, ShieldIcon } from "@/compon
 import { useAuth } from "@/hooks/useAuth"
 
 interface LoginProps {
-  onLogin?: (username: string, password: string) => Promise<string | null>
+  onLogin?: (username: string, password: string, remember?: boolean) => Promise<string | null>
 }
 
 export default function Login({ onLogin }: LoginProps) {
   const { login: contextLogin } = useAuth()
   const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
+  const [remember, setRemember] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
 
@@ -21,7 +22,7 @@ export default function Login({ onLogin }: LoginProps) {
 
     setLoading(true)
     setError("")
-    const err = await doLogin(username.trim(), password)
+    const err = await doLogin(username.trim(), password, remember)
     if (err) {
       setError(err)
       setLoading(false)
@@ -76,6 +77,15 @@ export default function Login({ onLogin }: LoginProps) {
               className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2.5 text-sm text-slate-200 placeholder-slate-600 outline-none focus:border-blue-500/50"
             />
           </div>
+          <label className="flex min-h-11 items-center gap-2 text-sm text-slate-300">
+            <input
+              type="checkbox"
+              checked={remember}
+              onChange={(event) => setRemember(event.target.checked)}
+              className="h-4 w-4 accent-blue-500"
+            />
+            Remember this device
+          </label>
           <button
             type="submit"
             disabled={loading || !username.trim() || !password}

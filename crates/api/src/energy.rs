@@ -68,6 +68,14 @@ pub async fn get_energy(
         }
         _ => {}
     }
+    if let Some(saved) = load_report(&report_path()) {
+        if cache_hit(Some(report_age(&saved))) == CacheHit::Fresh {
+            store_cache(&saved);
+            return (StatusCode::OK, Json(saved));
+        }
+        refresh_in_background();
+        return (StatusCode::OK, Json(with_refreshing(saved)));
+    }
     // One cold build. A second request that arrives while it runs waits on
     // the same flag and then reads whatever the first build stored.
     if REFRESHING.swap(true, Ordering::AcqRel) {
@@ -99,6 +107,54 @@ fn store_cache(body: &Value) {
     if let Ok(mut guard) = CACHE.lock() {
         *guard = Some(Cache { at: Instant::now(), body: body.clone() });
     }
+    let _ = save_report(&report_path(), body);
+}
+
+fn report_path() -> std::path::PathBuf {
+    std::path::Path::new(sentryusb_config::mutable_dir()).join("sentryusb-energy-report.json")
+}
+
+/// The saved report lives on the data partition. Footage images are refused.
+pub(crate) fn report_path_allowed(path: &std::path::Path) -> bool {
+    let text = path.to_string_lossy();
+    !text.contains("/backingfiles/") && !text.ends_with(".bin")
+}
+
+fn save_report(path: &std::path::Path, body: &Value) -> bool {
+    if !report_path_allowed(path) {
+        return false;
+    }
+    let Ok(bytes) = serde_json::to_vec(body) else {
+        return false;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let tmp = path.with_extension("json.new");
+    std::fs::write(&tmp, &bytes).and_then(|()| std::fs::rename(&tmp, path)).is_ok()
+}
+
+fn load_report(path: &std::path::Path) -> Option<Value> {
+    if !report_path_allowed(path) {
+        return None;
+    }
+    let body: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    (body.get("ok").and_then(|v| v.as_bool()) == Some(true)).then_some(body)
+}
+
+fn report_age(body: &Value) -> Duration {
+    let Some(ts) = body.get("generated_at").and_then(|v| v.as_i64()) else {
+        return Duration::from_secs(CACHE_SECS);
+    };
+    let now = chrono::Utc::now().timestamp();
+    Duration::from_secs(now.saturating_sub(ts) as u64)
+}
+
+fn with_refreshing(mut body: Value) -> Value {
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert("refreshing".into(), json!(true));
+    }
+    body
 }
 
 fn refresh_in_background() {
@@ -291,5 +347,21 @@ mod tests {
         assert_eq!(cache_hit(None), CacheHit::Miss);
         assert_eq!(cache_hit(Some(Duration::from_secs(10))), CacheHit::Fresh);
         assert_eq!(cache_hit(Some(Duration::from_secs(CACHE_SECS))), CacheHit::Stale);
+    }
+
+    #[test]
+    fn a_saved_report_round_trips_and_is_not_written_onto_footage() {
+        let dir = std::env::temp_dir().join(format!("sentryusb-energy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sentryusb-energy-report.json");
+        let body = json!({"ok": true, "generated_at": 1_700_000_000, "driving": []});
+        assert!(save_report(&path, &body));
+        let loaded = load_report(&path).unwrap();
+        assert_eq!(loaded.get("generated_at").and_then(|v| v.as_i64()), Some(1_700_000_000));
+        assert!(report_path_allowed(&path));
+        assert!(!report_path_allowed(std::path::Path::new("/backingfiles/cam_disk.bin")));
+        assert!(!save_report(std::path::Path::new("/backingfiles/snap.bin"), &body));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

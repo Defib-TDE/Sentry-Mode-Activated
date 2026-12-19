@@ -84,7 +84,7 @@ pub struct KeyStore {
     /// Empty keeps everything in memory.
     path: PathBuf,
     /// The web login right now: `username\0password`, or none without one.
-    login: Option<String>,
+    login: Mutex<Option<String>>,
     /// For a folder that is a mount point: whether the drive is mounted.
     mounted: Option<fn(&Path) -> bool>,
     state: Mutex<State>,
@@ -169,7 +169,7 @@ impl KeyStore {
     fn at(path: PathBuf, login: Option<(&str, &str)>, mounted: Option<fn(&Path) -> bool>) -> Self {
         let store = Self {
             path,
-            login: login.map(|(username, password)| format!("{username}\0{password}")),
+            login: Mutex::new(login.map(|(username, password)| format!("{username}\0{password}"))),
             mounted,
             state: Mutex::new(State::default()),
         };
@@ -224,10 +224,9 @@ impl KeyStore {
         if state.stored.keys.is_empty() {
             return;
         }
-        let same = self
-            .login
-            .as_deref()
-            .is_some_and(|login| same_bytes(login_tag(&state.stored.salt, login).as_bytes(), state.stored.login.as_bytes()));
+        let same = self.login_now().is_some_and(|login| {
+            same_bytes(login_tag(&state.stored.salt, &login).as_bytes(), state.stored.login.as_bytes())
+        });
         if !same {
             info!(
                 "[integration] the web login changed: signed out {} Home Assistant connection(s)",
@@ -251,11 +250,43 @@ impl KeyStore {
         }
     }
 
+    fn login_now(&self) -> Option<String> {
+        self.login.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    }
+
+    /// Point saved keys at a new stored password.
+    ///
+    /// `keep_keys` is for the same password being written as a hash, so Home
+    /// Assistant stays signed in. A real password change passes false.
+    pub fn replace_login(&self, username: &str, password: &str, keep_keys: bool) {
+        let new_login = format!("{username}\0{password}");
+        {
+            let mut slot = self.login.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            *slot = Some(new_login.clone());
+        }
+        let mut state = self.ready();
+        if !state.loaded {
+            return;
+        }
+        if !keep_keys && !state.stored.keys.is_empty() {
+            info!(
+                "[integration] the web password changed: signed out {} Home Assistant connection(s)",
+                state.stored.keys.len()
+            );
+            state.stored.keys.clear();
+        }
+        if state.stored.salt.is_empty() {
+            return;
+        }
+        state.stored.login = login_tag(&state.stored.salt, &new_login);
+        self.save(&mut state, 0);
+    }
+
     /// Makes a key named `name` and returns it. This is the only time the
     /// key exists outside Home Assistant. `None` when the keys can't be
     /// stored right now.
     pub fn create(&self, name: &str, now: i64) -> Option<String> {
-        let login = self.login.as_deref()?;
+        let login = self.login_now()?;
         let mut state = self.ready();
         if !state.loaded {
             return None;
@@ -266,7 +297,7 @@ impl KeyStore {
             state.stored.salt = random_hex(16)?;
             state.stored.keys.clear();
         }
-        state.stored.login = login_tag(&state.stored.salt, login);
+        state.stored.login = login_tag(&state.stored.salt, &login);
         while state.stored.keys.len() >= MAX_KEYS {
             let oldest = state
                 .stored
@@ -418,6 +449,18 @@ mod tests {
         assert!(store.revoke(&listed[0].id, 300));
         assert_eq!(store.verify(&key, 400), Verdict::Invalid);
         assert!(store.list().is_empty());
+    }
+
+    #[test]
+    fn hashing_the_same_password_keeps_the_key_and_a_new_password_does_not() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = KeyStore::in_folder(folder.path(), Some(("alex", "secret")));
+        let key = store.create("Home", 100).unwrap();
+        store.replace_login("alex", "$argon2id$example", true);
+        let reloaded = KeyStore::in_folder(folder.path(), Some(("alex", "$argon2id$example")));
+        assert_eq!(reloaded.verify(&key, 300), Verdict::Valid);
+        reloaded.replace_login("alex", "$argon2id$other", false);
+        assert_eq!(reloaded.verify(&key, 400), Verdict::Invalid);
     }
 
     #[test]

@@ -57,7 +57,10 @@ pub fn build_router(state: AppState) -> Router {
         // Auth
         .route("/api/auth/login", post(crate::auth::handle_login))
         .route("/api/auth/logout", post(crate::auth::handle_logout))
+        .route("/api/auth/logout-all", post(crate::auth::handle_logout_all))
         .route("/api/auth/check", get(crate::auth::handle_auth_check))
+        .route("/api/auth/devices", get(crate::auth::handle_devices))
+        .route("/api/auth/devices/{id}", axum::routing::delete(crate::auth::handle_revoke_device))
         // Setup
         .route("/api/setup/status", get(crate::setup::get_setup_status))
         .route("/api/setup/config", get(crate::setup::get_setup_config).put(crate::setup::save_setup_config))

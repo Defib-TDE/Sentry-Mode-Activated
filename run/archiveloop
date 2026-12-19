@@ -1366,20 +1366,46 @@ function ensure_music_file_is_mounted () {
   log "Ensured music drive is mounted."
 }
 
+function systemd_mount_unit () {
+  case "$1" in
+    /mnt/cam) printf '%s' mnt-cam.mount ;;
+    /mnt/music) printf '%s' mnt-music.mount ;;
+    /mnt/lightshow) printf '%s' mnt-lightshow.mount ;;
+    /mnt/boombox) printf '%s' mnt-boombox.mount ;;
+    *) return 1 ;;
+  esac
+}
+
 function unmount_mount_point () {
-  local mount_point="$1"
+  local mount_point="$1" unit=""
   case "$mount_point" in
     *.bin|*/backingfiles/*|*/snapshots/*)
       log "refusing to unmount $mount_point"
       return 0
       ;;
   esac
+  unit="$(systemd_mount_unit "$mount_point" 2>/dev/null || true)"
   if ! findmnt --mountpoint "$mount_point" > /dev/null 2>&1
   then
     log "$mount_point is not mounted."
+    # Do not ask systemd to unmount a mount that is already gone.
+    # That is the call that exits 32.
+    if [ -n "$unit" ]
+    then
+      systemctl reset-failed "$unit" >/dev/null 2>&1 || true
+    fi
     return 0
   fi
   log "Unmounting $mount_point..."
+  if [ -n "$unit" ] && systemctl cat "$unit" >/dev/null 2>&1
+  then
+    if systemctl stop "$unit" >> "$LOG_FILE" 2>&1
+    then
+      log "Unmounted $mount_point."
+      return 0
+    fi
+    log "systemd could not stop $unit; unmounting directly."
+  fi
   # -i skips umount.sentryusb so this cannot call itself.
   if umount -i "$mount_point" >> "$LOG_FILE" 2>&1
   then
