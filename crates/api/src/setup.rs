@@ -261,6 +261,7 @@ pub async fn save_setup_config(
             }
             // HOME_ASSISTANT_ENABLED applies as soon as it is saved.
             crate::integration::reload_setting(&s.auth);
+            crate::viewer_http2::refresh();
             apply_saved_hostname(hostname).await;
             crate::json_ok()
         }

@@ -186,6 +186,7 @@ export const SETTINGS_META: Record<string, SettingMeta> = {
 
   // ── System & Maintenance ──
   ENERGY_PAGE_ENABLED: live("system", "Energy page", { values: ON_OFF }),
+  VIEWER_HTTP2: live("system", "Secure multi-camera viewer", { values: ON_OFF }),
   USB_WATCHDOG_ENABLED: live("system", "USB watchdog", { values: ON_OFF }),
   CLEAN_SHUTDOWN_ENABLED: live("system", "Clean shutdown", { values: ON_OFF }),
   SAVETIME_ENABLED: live("system", "Save the clock", { values: ON_OFF }),

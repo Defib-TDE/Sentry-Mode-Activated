@@ -75,6 +75,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/snapshots/{id}", delete(crate::snapshots::delete_snapshot))
         .route("/api/backingfiles/free-space", get(crate::snapshots::get_free_space))
         // Clips
+        .route("/api/viewer-http2", get(crate::viewer_http2::status))
+        .route("/api/viewer-http2/ca", get(crate::viewer_http2::ca))
+        .route("/api/viewer-http2/fallback", post(crate::viewer_http2::fallback))
         .route("/api/clips", get(crate::clips::get_clips))
         .route("/api/clips/telemetry", get(crate::clips::get_clip_telemetry))
         .route("/api/clips/freshness", get(crate::clips_refresh::get_freshness))
