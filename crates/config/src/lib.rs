@@ -175,6 +175,42 @@ pub fn parse_file(path: &str) -> Result<(SetupConfig, SetupConfig)> {
     Ok((active, commented))
 }
 
+/// Replace one active `export KEY=` line and leave every other line as it is.
+///
+/// Unlike `write_file`, a key that is not in the call is not commented out.
+/// Used to store a hashed web password without touching the rest of the login
+/// or any other setting.
+pub fn replace_active_export(path: &str, key: &str, value: &str) -> Result<()> {
+    if !is_valid_key(key) {
+        anyhow::bail!("refusing to write config: invalid key {key:?}");
+    }
+    if value.contains(['\n', '\r']) {
+        anyhow::bail!("refusing to write config: value for {key:?} contains a newline");
+    }
+    let content = fs::read_to_string(path)
+        .with_context(|| format!("failed to open config file: {}", path))?;
+    let assignment = format!("export {}={}", key, quote(value));
+    let mut found = false;
+    let mut output = Vec::new();
+    for line in content.lines() {
+        if parse_export_line(line).is_some_and(|(found_key, _)| found_key == key) {
+            output.push(assignment.clone());
+            found = true;
+        } else {
+            output.push(line.to_string());
+        }
+    }
+    if !found {
+        output.push(assignment);
+    }
+    let mut text = output.join("\n");
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    fs::write(path, text)?;
+    Ok(())
+}
+
 /// Writes the configuration back to the file, preserving comments and structure.
 /// Variables in `new_config` will be written as active exports. Variables not in
 /// `new_config` that were previously active will be commented out.
@@ -502,6 +538,27 @@ mod tests {
         // Unterminated: the old plain strip still applies.
         assert_eq!(unquote("'abc"), "'abc");
         assert_eq!(unquote("'ab'c'"), "ab'c");
+    }
+
+    #[test]
+    fn replacing_one_export_leaves_the_rest_of_the_file() {
+        let path = std::env::temp_dir().join(format!("sentryusb-replace-{}", std::process::id()));
+        fs::write(
+            &path,
+            "# keep me\nexport WEB_USERNAME=alex\nexport WEB_PASSWORD=old\nexport TEMPERATURE_UNIT=F\n",
+        )
+        .unwrap();
+        replace_active_export(path.to_str().unwrap(), "WEB_PASSWORD", "$argon2id$v=19$m=19,t=2,p=1$c2FsdA$aGFzaA").unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# keep me"), "{text:?}");
+        assert!(text.contains("export WEB_USERNAME=alex\n"));
+        assert!(text.contains("export TEMPERATURE_UNIT=F\n"));
+        assert!(!text.contains("old"));
+        let (active, _) = parse_file(path.to_str().unwrap()).unwrap();
+        assert_eq!(active.get("WEB_USERNAME").map(String::as_str), Some("alex"));
+        assert_eq!(active.get("TEMPERATURE_UNIT").map(String::as_str), Some("F"));
+        assert!(active.get("WEB_PASSWORD").unwrap().starts_with("$argon2id$"));
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

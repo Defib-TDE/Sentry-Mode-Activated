@@ -42,6 +42,13 @@ exit 0
 "#;
 
 pub const DROPIN: &str = "\
+# Shutdown must not unmount this unit on its own. A second umount, after\n\
+# the footage directory is already gone, is what logs exit status 32.\n\
+# The archive loop stops the unit while the mount still exists.\n\
+[Unit]\n\
+DefaultDependencies=no\n\
+After=backingfiles.mount\n\
+\n\
 [Mount]\n\
 LazyUnmount=yes\n\
 TimeoutSec=15\n";
@@ -116,5 +123,6 @@ mod tests {
         assert!(HELPER.contains("/bin/umount -i "));
         assert!(HELPER.contains("findmnt"));
         assert!(DROPIN.contains("LazyUnmount=yes"));
+        assert!(DROPIN.contains("DefaultDependencies=no"));
     }
 }

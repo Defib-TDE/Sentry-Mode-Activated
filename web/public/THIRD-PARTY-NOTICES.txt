@@ -2225,6 +2225,11 @@ anyhow (MIT OR Apache-2.0)
 https://github.com/dtolnay/anyhow
 MIT: the standard text in "Standard licence texts: MIT", above.
 
+argon2 (MIT OR Apache-2.0)
+https://github.com/RustCrypto/password-hashes/tree/master/argon2
+Copyright (c) 2021-2024 The RustCrypto Project Developers
+MIT: the standard text in "Standard licence texts: MIT", above.
+
 async-compression (MIT OR Apache-2.0)
 https://github.com/Nullus157/async-compression
 Copyright (c) Wim Looman, Allen Bui
@@ -2816,6 +2821,12 @@ MIT: the standard text in "Standard licence texts: MIT", above.
 bitflags (MIT OR Apache-2.0)
 https://github.com/bitflags/bitflags
 Copyright (c) 2014 The Rust Project Developers
+MIT: the standard text in "Standard licence texts: MIT", above.
+
+blake2 (MIT OR Apache-2.0)
+https://github.com/RustCrypto/hashes
+Copyright (c) 2015-2016 The blake2-rfc Developers, Cesar Barros
+Copyright (c) 2017 Artyom Pavlov
 MIT: the standard text in "Standard licence texts: MIT", above.
 
 block-buffer 0.10.x (MIT OR Apache-2.0)
@@ -4165,6 +4176,11 @@ MIT: the standard text in "Standard licence texts: MIT", above.
 parking_lot_core (MIT OR Apache-2.0)
 https://github.com/Amanieu/parking_lot
 Copyright (c) 2016 The Rust Project Developers
+MIT: the standard text in "Standard licence texts: MIT", above.
+
+password-hash (MIT OR Apache-2.0)
+https://github.com/RustCrypto/traits/tree/master/password-hash
+Copyright (c) 2020-2023 RustCrypto Developers
 MIT: the standard text in "Standard licence texts: MIT", above.
 
 pem (MIT)

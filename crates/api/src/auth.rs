@@ -23,9 +23,13 @@ pub struct AuthState {
 
 struct AuthInner {
     username: String,
-    password: String,
+    password: RwLock<String>,
+    /// When set, a successful sign-in may replace a plaintext password with
+    /// its hash. Tests leave this off so they never touch a config file.
+    persist_hash: bool,
     sessions: RwLock<HashMap<String, SystemTime>>,
     sessions_file: PathBuf,
+    devices_file: PathBuf,
     /// The Home Assistant integration's switch and access keys. A key opens
     /// `/api/integration/*` and nothing else; see `auth_middleware`.
     integration: crate::integration::Access,
@@ -46,21 +50,25 @@ pub(crate) const RATE_LIMITED_MESSAGE: &str = "Too many failed attempts — try 
 impl AuthState {
     /// Create authentication state with no credentials.
     pub fn disabled() -> Self {
-        Self::with_login("", "", PathBuf::new(), crate::integration::Access::open())
+        Self::with_login("", "", PathBuf::new(), PathBuf::new(), crate::integration::Access::open(), false)
     }
 
     fn with_login(
         username: &str,
         password: &str,
         sessions_file: PathBuf,
+        devices_file: PathBuf,
         integration: crate::integration::Access,
+        persist_hash: bool,
     ) -> Self {
         AuthState {
             inner: std::sync::Arc::new(AuthInner {
                 username: username.to_string(),
-                password: password.to_string(),
+                password: RwLock::new(password.to_string()),
+                persist_hash,
                 sessions: RwLock::new(HashMap::new()),
                 sessions_file,
+                devices_file,
                 integration,
             }),
         }
@@ -88,7 +96,14 @@ impl AuthState {
             Some(folder) => KeyStore::in_folder(folder, login),
             None => KeyStore::in_memory(login),
         };
-        Self::with_login(username, password, PathBuf::new(), crate::integration::Access::new(integration_enabled, keys))
+        Self::with_login(
+            username,
+            password,
+            PathBuf::new(),
+            PathBuf::new(),
+            crate::integration::Access::new(integration_enabled, keys),
+            false,
+        )
     }
 
     /// The Home Assistant integration's switch and access keys.
@@ -104,7 +119,7 @@ impl AuthState {
             warn!("[auth] Login rate limit hit for {}", ip);
             return Err(LoginRefusal::RateLimited);
         }
-        if !self.check_credentials(username, password) {
+        if !self.verify_password(password) || !constant_time_eq(username.as_bytes(), self.inner.username.as_bytes()) {
             record_login_failure(ip);
             warn!("[auth] Failed login attempt for user {:?} from {}", username, ip);
             return Err(LoginRefusal::WrongCredentials);
@@ -116,7 +131,73 @@ impl AuthState {
     pub fn auth_required(&self) -> bool {
         // Partial credentials cannot authenticate anyone, so either blank field
         // disables the gate.
-        !self.inner.username.is_empty() && !self.inner.password.is_empty()
+        !self.inner.username.is_empty() && !self.password_now().is_empty()
+    }
+
+    fn password_now(&self) -> String {
+        self.inner.password.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    }
+
+    /// True when `presented` is the current web password.
+    pub fn verify_password(&self, presented: &str) -> bool {
+        let stored = self.password_now();
+        !self.inner.username.is_empty()
+            && !stored.is_empty()
+            && crate::password::verify_password(&stored, presented)
+    }
+
+    fn set_password(&self, password: &str) {
+        *self.inner.password.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = password.to_string();
+    }
+
+    /// After a successful sign-in, store an Argon2 hash in place of a
+    /// plaintext password. The username and every other setting stay.
+    fn upgrade_stored_password(&self) {
+        if !self.inner.persist_hash {
+            return;
+        }
+        let current = self.password_now();
+        if current.is_empty() || crate::password::is_hash(&current) {
+            return;
+        }
+        let Some(hashed) = crate::password::hash_password(&current) else {
+            return;
+        };
+        let path = sentryusb_config::find_config_path();
+        let _rw = sentryusb_config::rootfs::WritableRoot::acquire();
+        if let Err(error) = sentryusb_config::replace_active_export(path, "WEB_PASSWORD", &hashed) {
+            warn!("[auth] could not store the hashed web password: {error}");
+            return;
+        }
+        self.set_password(&hashed);
+        self.inner.integration.keys().replace_login(&self.inner.username, &hashed, true);
+        self.save_to_disk();
+        info!("[auth] stored the web password as a hash");
+    }
+
+    /// Apply a password that Settings just wrote.
+    /// The same password being hashed keeps Home Assistant signed in.
+    /// A different password signs it out and ends remembered devices.
+    pub fn note_saved_password(&self, presented: &str, stored: &str, same_password: bool) {
+        if !crate::password::is_hash(stored) {
+            return;
+        }
+        self.set_password(stored);
+        if same_password {
+            self.inner.integration.keys().replace_login(&self.inner.username, stored, true);
+            self.save_to_disk();
+        } else if !crate::password::is_hash(presented) {
+            if let Ok(mut sessions) = self.inner.sessions.write() {
+                sessions.clear();
+            }
+            self.devices().clear();
+            self.save_to_disk();
+            self.inner.integration.keys().replace_login(&self.inner.username, stored, false);
+        }
+    }
+
+    fn devices(&self) -> crate::remembered::DeviceStore {
+        crate::remembered::DeviceStore::open(self.inner.devices_file.clone(), &self.login_mark())
     }
 
     /// Create a new session token.
@@ -158,8 +239,7 @@ impl AuthState {
     /// Constant-time credential comparison.
     pub fn check_credentials(&self, username: &str, password: &str) -> bool {
         let u_match = constant_time_eq(username.as_bytes(), self.inner.username.as_bytes());
-        let p_match = constant_time_eq(password.as_bytes(), self.inner.password.as_bytes());
-        u_match && p_match
+        u_match && self.verify_password(password)
     }
 
     /// Start the background cleanup task.
@@ -193,7 +273,7 @@ impl AuthState {
         let mut input = b"sentryusb-sessions\0".to_vec();
         input.extend_from_slice(self.inner.username.as_bytes());
         input.push(0);
-        input.extend_from_slice(self.inner.password.as_bytes());
+        input.extend_from_slice(self.password_now().as_bytes());
         hex::encode(ring::digest::digest(&ring::digest::SHA256, &input))
     }
 
@@ -278,6 +358,7 @@ pub fn init_auth() -> AuthState {
     // never saved, and every restart, an update's included, signed the
     // browser out.
     let sessions_file = Path::new(sentryusb_config::mutable_dir()).join(".sentryusb-sessions.json");
+    let devices_file = Path::new(sentryusb_config::mutable_dir()).join("sentryusb-devices.json");
 
     let (active, _, _) = match sentryusb_config::parse_file(config_path) {
         Ok((a, c)) => (a, c, ()),
@@ -303,7 +384,7 @@ pub fn init_auth() -> AuthState {
         crate::integration::enabled_in(&active),
         integration_keys(login),
     );
-    let state = AuthState::with_login(&username, &password, sessions_file, integration);
+    let state = AuthState::with_login(&username, &password, sessions_file, devices_file, integration, true);
 
     state.load_from_disk();
     state.start_cleanup_task();
@@ -342,7 +423,7 @@ fn setup_is_finished() -> bool {
 /// Axum middleware for authentication.
 pub async fn auth_middleware(
     axum::extract::State(auth): axum::extract::State<AuthState>,
-    mut req: Request,
+    req: Request,
     next: Next,
 ) -> Response {
     let path = req.uri().path().to_string();
@@ -377,21 +458,28 @@ pub async fn auth_middleware(
 
     // The frontend needs these endpoints before it can choose login or setup.
     const EXEMPT_ALWAYS: &[&str] = &[
-        "/api/status",
-        "/api/health",
         "/api/setup/status",
         "/api/auth/login",
         "/api/auth/logout",
         "/api/auth/check",
     ];
     if EXEMPT_ALWAYS.contains(&path.as_str()) {
-        // The login page and the setup wizard need a status reply before
-        // anyone has signed in. A remote caller who has not signed in does
-        // not get the Pi's addresses, network name, or hostname.
-        if path == "/api/status" && !has_valid_session(&auth, &req) {
-            req.extensions_mut().insert(crate::status::RedactNetworkIdents);
-        }
         return next.run(req).await;
+    }
+
+    if csrf_blocked(&req) {
+        return forbidden();
+    }
+
+    let rotation = auth.accept_request(&req);
+    if rotation.allowed {
+        let mut response = next.run(req).await;
+        if let Some(cookie) = rotation.cookie {
+            if let Ok(value) = cookie.parse() {
+                response.headers_mut().append(axum::http::header::SET_COOKIE, value);
+            }
+        }
+        return response;
     }
 
     // Setup endpoints are unauthenticated only until provisioning completes.
@@ -402,10 +490,52 @@ pub async fn auth_middleware(
         return next.run(req).await;
     }
 
-    if has_valid_session(&auth, &req) {
-        return next.run(req).await;
-    }
     unauthorized()
+}
+
+struct Accepted {
+    allowed: bool,
+    cookie: Option<String>,
+}
+
+impl AuthState {
+    fn accept_request(&self, req: &Request) -> Accepted {
+        let header = cookie_header(req);
+        if let Some(token) = extract_cookie(header, SESSION_COOKIE_NAME) {
+            if self.validate_session(token) {
+                return Accepted { allowed: true, cookie: None };
+            }
+        }
+        if let Some(token) = extract_cookie(header, crate::remembered::COOKIE_NAME) {
+            let now = crate::remembered::unix_now();
+            if let Some((_id, rotated)) = self.devices().accept(token, now) {
+                let cookie = rotated.map(|token| device_cookie(&token));
+                return Accepted { allowed: true, cookie };
+            }
+        }
+        Accepted { allowed: false, cookie: None }
+    }
+}
+
+/// A cookie-authenticated change from another site. Loopback scripts do not
+/// send the browser cookie, so they are not asked for the header.
+fn csrf_blocked(req: &Request) -> bool {
+    if is_loopback(req) {
+        return false;
+    }
+    if matches!(
+        *req.method(),
+        axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
+    ) {
+        return false;
+    }
+    let header = cookie_header(req);
+    let has_cookie = extract_cookie(header, SESSION_COOKIE_NAME).is_some()
+        || extract_cookie(header, crate::remembered::COOKIE_NAME).is_some();
+    if !has_cookie {
+        return false;
+    }
+    req.headers().get("x-sentryusb-request").and_then(|value| value.to_str().ok()) != Some("1")
 }
 
 /// Login gate for what is served outside `/api`: dashcam clips, the drive
@@ -418,7 +548,7 @@ pub async fn require_login(
     req: Request,
     next: Next,
 ) -> Response {
-    if !auth.auth_required() || is_loopback(&req) || has_valid_session(&auth, &req) {
+    if !auth.auth_required() || is_loopback(&req) || auth.accept_request(&req).allowed {
         return next.run(req).await;
     }
     unauthorized()
@@ -507,21 +637,61 @@ fn parse_forwarded_ip(text: &str) -> Option<std::net::IpAddr> {
     ip.parse::<std::net::IpAddr>().ok().map(|ip| ip.to_canonical())
 }
 
-fn has_valid_session(auth: &AuthState, req: &Request) -> bool {
-    let cookie_header = req
-        .headers()
-        .get("cookie")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    extract_cookie(cookie_header, SESSION_COOKIE_NAME)
-        .is_some_and(|token| auth.validate_session(token))
-}
-
 fn unauthorized() -> Response {
     let body = serde_json::json!({"error": "Authentication required"});
     let mut response = axum::response::Json(body).into_response();
     *response.status_mut() = StatusCode::UNAUTHORIZED;
     response
+}
+
+fn forbidden() -> Response {
+    let body = serde_json::json!({"error": "Request blocked"});
+    let mut response = axum::response::Json(body).into_response();
+    *response.status_mut() = StatusCode::FORBIDDEN;
+    response
+}
+
+fn cookie_header(req: &Request) -> &str {
+    req.headers().get("cookie").and_then(|value| value.to_str().ok()).unwrap_or("")
+}
+
+fn peer_is_loopback(req: &Request) -> bool {
+    req.extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .is_some_and(|addr| addr.ip().to_canonical().is_loopback())
+}
+
+fn request_is_https(req: &Request) -> bool {
+    if peer_is_loopback(req) {
+        if let Some(proto) = req.headers().get("x-forwarded-proto").and_then(|value| value.to_str().ok()) {
+            if proto.split(',').next().unwrap_or("").trim().eq_ignore_ascii_case("https") {
+                return true;
+            }
+        }
+    }
+    req.uri().scheme_str() == Some("https")
+}
+
+fn session_cookie(token: &str, https: bool) -> String {
+    let secure = if https { "; Secure" } else { "" };
+    format!(
+        "{SESSION_COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Strict{secure}; Max-Age={}",
+        SESSION_TTL.as_secs()
+    )
+}
+
+fn clear_cookie(name: &str) -> String {
+    format!("{name}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0")
+}
+
+/// Remembered-device cookie. Secure is always set: the browser stores it
+/// only on HTTPS, which is the home-network viewer.
+fn device_cookie(token: &str) -> String {
+    format!(
+        "{}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={}",
+        crate::remembered::COOKIE_NAME,
+        crate::remembered::LIFETIME_SECS
+    )
 }
 
 /// Extract a cookie value from a Cookie header string.
@@ -558,55 +728,103 @@ use serde::Deserialize;
 const LOGIN_RATE_WINDOW: Duration = Duration::from_secs(5 * 60);
 const LOGIN_RATE_MAX_FAILS: usize = 5;
 
-fn login_rate_store() -> &'static std::sync::Mutex<HashMap<String, Vec<std::time::Instant>>> {
-    static STORE: std::sync::OnceLock<
-        std::sync::Mutex<HashMap<String, Vec<std::time::Instant>>>,
-    > = std::sync::OnceLock::new();
+struct LoginFailures {
+    fails: Vec<std::time::Instant>,
+    strikes: u32,
+    locked_until: Option<std::time::Instant>,
+}
+
+fn login_rate_store() -> &'static std::sync::Mutex<HashMap<String, LoginFailures>> {
+    static STORE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, LoginFailures>>> =
+        std::sync::OnceLock::new();
     STORE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+/// 1 minute, then 2, 4, 8, and 15 minutes.
+fn backoff_secs(strikes: u32) -> u64 {
+    (60u64 << strikes.min(4)).min(15 * 60)
 }
 
 fn login_rate_limited(ip: &str) -> bool {
     let mut map = match login_rate_store().lock() {
-        Ok(g) => g,
-        Err(p) => p.into_inner(),
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
     };
-    let cutoff = std::time::Instant::now().checked_sub(LOGIN_RATE_WINDOW);
-    if let Some(times) = map.get_mut(ip) {
-        times.retain(|t| cutoff.map(|c| *t > c).unwrap_or(true));
-        if times.is_empty() {
-            map.remove(ip);
-            return false;
-        }
-        return times.len() >= LOGIN_RATE_MAX_FAILS;
+    let Some(entry) = map.get_mut(ip) else {
+        return false;
+    };
+    let now = std::time::Instant::now();
+    if entry.locked_until.is_some_and(|until| now < until) {
+        return true;
+    }
+    entry.locked_until = None;
+    let cutoff = now.checked_sub(LOGIN_RATE_WINDOW);
+    entry.fails.retain(|at| cutoff.map(|cutoff| *at > cutoff).unwrap_or(true));
+    if entry.fails.is_empty() && entry.strikes == 0 {
+        map.remove(ip);
     }
     false
 }
 
 fn record_login_failure(ip: &str) {
     let mut map = match login_rate_store().lock() {
-        Ok(g) => g,
-        Err(p) => p.into_inner(),
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
     };
-    map.entry(ip.to_string())
-        .or_default()
-        .push(std::time::Instant::now());
+    let entry = map.entry(ip.to_string()).or_insert(LoginFailures {
+        fails: Vec::new(),
+        strikes: 0,
+        locked_until: None,
+    });
+    let now = std::time::Instant::now();
+    if entry.locked_until.is_some_and(|until| now < until) {
+        return;
+    }
+    entry.fails.push(now);
+    if entry.fails.len() >= LOGIN_RATE_MAX_FAILS {
+        let wait = std::time::Duration::from_secs(backoff_secs(entry.strikes));
+        entry.locked_until = Some(now + wait);
+        entry.strikes = entry.strikes.saturating_add(1);
+        entry.fails.clear();
+    }
+}
+
+fn clear_login_failures(ip: &str) {
+    let mut map = match login_rate_store().lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    map.remove(ip);
 }
 
 #[derive(Deserialize)]
 pub struct LoginRequest {
     username: String,
     password: String,
+    #[serde(default)]
+    remember: bool,
 }
 
 /// POST /api/auth/login
 pub async fn handle_login(
     axum::extract::State(auth): axum::extract::State<AuthState>,
     axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
-    Json(req): Json<LoginRequest>,
+    req: Request,
 ) -> Response {
     if !auth.auth_required() {
         return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "Authentication is not configured"}))).into_response();
     }
+
+    let https = request_is_https(&req);
+    let label = req.headers().get("user-agent").and_then(|value| value.to_str().ok()).unwrap_or("").to_string();
+    let existing = cookie_header(&req).to_string();
+    let bytes = axum::body::to_bytes(req.into_body(), 8 * 1024).await.unwrap_or_default();
+    let req: LoginRequest = match serde_json::from_slice(&bytes) {
+        Ok(req) => req,
+        Err(_) => {
+            return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "Invalid sign-in"}))).into_response();
+        }
+    };
 
     let ip = addr.ip().to_canonical().to_string();
     match auth.check_login(&ip, &req.username, &req.password) {
@@ -619,26 +837,30 @@ pub async fn handle_login(
             return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": "Invalid username or password"}))).into_response();
         }
     }
+    clear_login_failures(&ip);
+    if let Some(token) = extract_cookie(&existing, SESSION_COOKIE_NAME) {
+        auth.remove_session(token);
+    }
+    auth.upgrade_stored_password();
 
     let token = match auth.create_session() {
-        Some(t) => t,
+        Some(token) => token,
         None => {
             return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": "Failed to create session"}))).into_response();
         }
     };
 
-    let cookie = format!(
-        "{}={}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}",
-        SESSION_COOKIE_NAME,
-        token,
-        SESSION_TTL.as_secs()
-    );
-
     let mut response = Json(serde_json::json!({"success": true})).into_response();
-    response.headers_mut().insert(
-        axum::http::header::SET_COOKIE,
-        cookie.parse().unwrap(),
-    );
+    if let Ok(value) = session_cookie(&token, https).parse() {
+        response.headers_mut().append(axum::http::header::SET_COOKIE, value);
+    }
+    if req.remember {
+        if let Some(device) = auth.devices().issue(&label, crate::remembered::unix_now()) {
+            if let Ok(value) = device_cookie(&device).parse() {
+                response.headers_mut().append(axum::http::header::SET_COOKIE, value);
+            }
+        }
+    }
     response
 }
 
@@ -656,19 +878,64 @@ pub async fn handle_logout(
     if let Some(token) = extract_cookie(cookie_header, SESSION_COOKIE_NAME) {
         auth.remove_session(token);
     }
-
-    let clear_cookie = format!(
-        "{}=; Path=/; HttpOnly; Max-Age=0",
-        SESSION_COOKIE_NAME
-    );
+    if let Some(token) = extract_cookie(cookie_header, crate::remembered::COOKIE_NAME) {
+        auth.devices().revoke_token(token, crate::remembered::unix_now());
+    }
 
     let body = serde_json::json!({"success": true});
     let mut response = axum::response::Json(body).into_response();
-    response.headers_mut().insert(
-        axum::http::header::SET_COOKIE,
-        clear_cookie.parse().unwrap(),
-    );
+    append_cleared_cookies(&mut response);
     response
+}
+
+/// POST /api/auth/logout-all — end every session and remembered device.
+pub async fn handle_logout_all(
+    axum::extract::State(auth): axum::extract::State<AuthState>,
+) -> Response {
+    if let Ok(mut sessions) = auth.inner.sessions.write() {
+        sessions.clear();
+    }
+    auth.save_to_disk();
+    auth.devices().clear();
+    let mut response = Json(serde_json::json!({"success": true})).into_response();
+    append_cleared_cookies(&mut response);
+    response
+}
+
+/// GET /api/auth/devices
+pub async fn handle_devices(
+    axum::extract::State(auth): axum::extract::State<AuthState>,
+    req: Request,
+) -> Json<serde_json::Value> {
+    let now = crate::remembered::unix_now();
+    let current = cookie_header(&req)
+        .to_string();
+    let current_id = extract_cookie(&current, crate::remembered::COOKIE_NAME)
+        .and_then(|token| auth.devices().id_for(token, now));
+    Json(serde_json::json!({
+        "devices": auth.devices().list(now),
+        "current_id": current_id,
+    }))
+}
+
+/// DELETE /api/auth/devices/{id}
+pub async fn handle_revoke_device(
+    axum::extract::State(auth): axum::extract::State<AuthState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    if auth.devices().revoke(&id, crate::remembered::unix_now()) {
+        (StatusCode::OK, Json(serde_json::json!({"success": true})))
+    } else {
+        (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "That device is not remembered"})))
+    }
+}
+
+fn append_cleared_cookies(response: &mut Response) {
+    for name in [SESSION_COOKIE_NAME, crate::remembered::COOKIE_NAME] {
+        if let Ok(value) = clear_cookie(name).parse() {
+            response.headers_mut().append(axum::http::header::SET_COOKIE, value);
+        }
+    }
 }
 
 /// GET /api/auth/check
@@ -683,15 +950,7 @@ pub async fn handle_auth_check(
     let mut authenticated = !auth_required || is_loopback(&req);
 
     if auth_required && !authenticated {
-        let cookie_header = req
-            .headers()
-            .get("cookie")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-
-        if let Some(token) = extract_cookie(cookie_header, SESSION_COOKIE_NAME) {
-            authenticated = auth.validate_session(token);
-        }
+        authenticated = auth.accept_request(&req).allowed;
     }
 
     (StatusCode::OK, Json(serde_json::json!({
@@ -754,7 +1013,7 @@ mod media_gate_tests {
         std::fs::create_dir_all(&folder).unwrap();
         let file = folder.join(".sentryusb-sessions.json");
         let start = |password: &str| {
-            let state = AuthState::with_login("scott", password, file.clone(), crate::integration::Access::open());
+            let state = AuthState::with_login("scott", password, file.clone(), PathBuf::new(), crate::integration::Access::open(), false);
             state.load_from_disk();
             state
         };
@@ -914,36 +1173,49 @@ mod media_gate_tests {
     }
 
     #[tokio::test]
-    async fn remote_status_without_a_session_is_marked_for_redaction() {
+    async fn remote_status_requires_a_login() {
         use axum::middleware::from_fn_with_state;
-        use axum::routing::get;
+        use axum::routing::{get, post};
         let auth = auth("defib", "secret");
         let app = || {
             axum::Router::new()
-                .route("/api/status", get(|req: Request| async move {
-                    req.extensions().get::<crate::status::RedactNetworkIdents>().is_some().to_string()
-                }))
+                .route("/api/status", get(|| async { "status" }))
+                .route("/api/car/command", post(|| async { "command" }))
                 .layer(from_fn_with_state(auth.clone(), auth_middleware))
         };
-        let send = |peer: &str, cookie: Option<String>| {
+        let send = |method: &str, peer: &str, cookie: Option<String>, header: bool| {
             let app = app();
             let peer = peer.to_string();
+            let method = method.to_string();
             async move {
-                let mut builder = Request::builder().uri("/api/status");
+                let mut builder = Request::builder().method(method.as_str()).uri(if method == "POST" { "/api/car/command" } else { "/api/status" });
                 if let Some(cookie) = cookie {
                     builder = builder.header("cookie", cookie);
                 }
+                if header {
+                    builder = builder.header("x-sentryusb-request", "1");
+                }
                 let mut req = builder.body(Body::empty()).unwrap();
                 req.extensions_mut().insert(axum::extract::ConnectInfo::<std::net::SocketAddr>(peer.parse().unwrap()));
-                let res = app.oneshot(req).await.unwrap();
-                let bytes = axum::body::to_bytes(res.into_body(), 64).await.unwrap();
-                String::from_utf8(bytes.to_vec()).unwrap()
+                app.oneshot(req).await.unwrap().status()
             }
         };
-        assert_eq!(send("192.168.4.2:9", None).await, "true");
-        assert_eq!(send("127.0.0.1:9", None).await, "false");
-        assert_eq!(send("[::1]:9", None).await, "false");
+        assert_eq!(send("GET", "192.168.4.2:9", None, false).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(send("GET", "127.0.0.1:9", None, false).await, StatusCode::OK);
+        assert_eq!(send("GET", "[::1]:9", None, false).await, StatusCode::OK);
         let token = auth.create_session().unwrap();
-        assert_eq!(send("192.168.4.2:9", Some(format!("sentryusb_session={token}"))).await, "false");
+        let cookie = format!("sentryusb_session={token}");
+        assert_eq!(send("GET", "192.168.4.2:9", Some(cookie.clone()), false).await, StatusCode::OK);
+        assert_eq!(send("POST", "192.168.4.2:9", Some(cookie.clone()), false).await, StatusCode::FORBIDDEN);
+        assert_eq!(send("POST", "192.168.4.2:9", Some(cookie), true).await, StatusCode::OK);
+        assert_eq!(send("POST", "127.0.0.1:9", None, false).await, StatusCode::OK);
+    }
+
+    #[test]
+    fn lockout_grows_and_stops_at_fifteen_minutes() {
+        assert_eq!(backoff_secs(0), 60);
+        assert_eq!(backoff_secs(1), 120);
+        assert_eq!(backoff_secs(3), 480);
+        assert_eq!(backoff_secs(8), 15 * 60);
     }
 }

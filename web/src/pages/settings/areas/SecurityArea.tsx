@@ -1,5 +1,5 @@
 import { rowInputClass } from "@/components/settings/rows/rowInputClass"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { DataWeSendInfo, DeviceCountingInfo } from "@/components/settings/areas/security/privacyInfo"
 import { RowButton, RowError, RowSwitch, SettingRow, SettingsGroup } from "@/components/settings/rows/SettingsRows"
 import { SecretInput } from "@/components/setup/SecretInput"
@@ -14,6 +14,7 @@ export default function SecurityArea() {
   return (
     <>
       <WebLoginGroup />
+      <RememberedDevices />
       <PrivacyGroup />
     </>
   )
@@ -34,6 +35,93 @@ function WebLoginGroup() {
       <SettingRow settingKey="WEB_PASSWORD" label="Password" below={error && <RowError>{error}</RowError>}>
         <SecretInput label="Password" value={password.value} placeholder="password" readOnly={!password.ready}
           onChange={(next) => password.set(next)} className={rowInputClass({ bad: passwordMissing, className: "pr-8" })} />
+      </SettingRow>
+    </SettingsGroup>
+  )
+}
+
+interface RememberedDevice {
+  id: string
+  label: string
+  created: number
+  last_seen: number
+}
+
+function RememberedDevices() {
+  const [devices, setDevices] = useState<RememberedDevice[]>([])
+  const [currentId, setCurrentId] = useState<string | null>(null)
+  const [note, setNote] = useState("")
+
+  async function load() {
+    try {
+      const response = await fetch("/api/auth/devices")
+      if (!response.ok) return
+      const body = await response.json() as { devices?: RememberedDevice[]; current_id?: string | null }
+      setDevices(body.devices ?? [])
+      setCurrentId(body.current_id ?? null)
+    } catch {
+      /* The list appears after the next visit if this read fails. */
+    }
+  }
+
+  useEffect(() => {
+    let stop = false
+    fetch("/api/auth/devices")
+      .then(async (response) => {
+        if (!response.ok || stop) return
+        const body = await response.json() as { devices?: RememberedDevice[]; current_id?: string | null }
+        if (stop) return
+        setDevices(body.devices ?? [])
+        setCurrentId(body.current_id ?? null)
+      })
+      .catch(() => {})
+    return () => { stop = true }
+  }, [])
+
+  async function revoke(id: string) {
+    setNote("")
+    const response = await fetch(`/api/auth/devices/${id}`, { method: "DELETE" })
+    if (!response.ok) {
+      setNote("Could not revoke that device.")
+      return
+    }
+    if (id === currentId) {
+      window.location.assign("/")
+      return
+    }
+    await load()
+  }
+
+  async function signOutEverywhere() {
+    setNote("")
+    const response = await fetch("/api/auth/logout-all", { method: "POST" })
+    if (!response.ok) {
+      setNote("Could not sign out the other devices.")
+      return
+    }
+    window.location.assign("/")
+  }
+
+  return (
+    <SettingsGroup title="Remembered devices">
+      <SettingRow id="remembered-devices" label="This browser and others" hint="Remember this device on the sign-in page keeps a browser signed in for about 90 days. It is stored only in that browser, and only over HTTPS. A lockout from too many wrong passwords clears when Sentry USB restarts from SSH. That restart does not change the password.">
+        <div className="flex w-full flex-col gap-2">
+          {devices.length === 0 && <p className="text-xs text-slate-500">No devices are remembered yet.</p>}
+          {devices.map((device) => (
+            <div key={device.id} className="flex items-center justify-between gap-3 text-sm text-slate-200">
+              <span className="min-w-0 truncate">
+                {device.label || "This browser"}
+                {device.id === currentId ? " · this device" : ""}
+                <span className="block text-xs text-slate-500">Last used {new Date(device.last_seen * 1000).toLocaleString()}</span>
+              </span>
+              <button type="button" className={LINK} onClick={() => void revoke(device.id)}>Revoke</button>
+            </div>
+          ))}
+          <div>
+            <button type="button" className={LINK} onClick={() => void signOutEverywhere()}>Sign out everywhere</button>
+          </div>
+          {note && <p className="text-xs text-red-400">{note}</p>}
+        </div>
       </SettingRow>
     </SettingsGroup>
   )
