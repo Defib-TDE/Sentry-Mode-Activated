@@ -40,8 +40,13 @@ pub fn next_pause(previous: u32, now: i64) -> Pause {
 
 pub fn remaining(pause: Option<Pause>, now: i64) -> Option<Duration> {
     let pause = pause?;
+    // A second rejection is enough. Stay stopped until a new pairing deletes
+    // the file. The five-minute return only rechecks that file.
+    if pause.count >= 2 {
+        return Some(Duration::from_secs(300));
+    }
     let left = pause.until_unix.saturating_sub(now);
-    (left > 0).then(|| Duration::from_secs(left as u64))
+    (left > 0).then(|| Duration::from_secs(left.max(1) as u64))
 }
 
 pub fn encode(pause: Pause) -> String {
@@ -90,7 +95,7 @@ mod tests {
         assert_eq!(remaining(Some(first), 1_000).unwrap().as_secs(), 30);
         let second = next_pause(first.count, first.until_unix);
         assert_eq!(second.until_unix - first.until_unix, 60);
-        assert!(remaining(Some(second), second.until_unix).is_none());
+        assert_eq!(remaining(Some(second), second.until_unix).unwrap().as_secs(), 300);
         assert_eq!(backoff_secs(8), 8 * 60);
     }
 
