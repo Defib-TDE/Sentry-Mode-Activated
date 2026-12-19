@@ -1,0 +1,163 @@
+import type { ReactNode } from "react"
+import { ClimateFavorites } from "@/components/dashboard/ClimateFavorites"
+import { SEAT_LABEL, type ClimateLive, type SeatId } from "@/lib/climateLive"
+
+const SEATS: SeatId[] = ["fl", "fr", "rl", "rc", "rr"]
+
+export function ClimateSheet({
+  live, shown, unit, unitsLoaded, tempF, cabinC, hvacOn, phase, note, onStep, onCabin, onTurnOn, onTurnOff, onSeat, onCool, onWheel, onDefrost, onKeeper, onOverheat,
+}: {
+  live: ClimateLive | null
+  shown: number | null
+  unit: string
+  unitsLoaded: boolean
+  tempF: boolean
+  cabinC: number
+  hvacOn: boolean | null
+  phase: "ask" | "sending" | "sent" | "failed"
+  note: string | null
+  onStep: (dir: -1 | 1) => void
+  onCabin: (c: number) => void
+  onTurnOn: () => void
+  onTurnOff: () => void
+  onSeat: (seat: SeatId, level: number) => void
+  onCool: (seat: "fl" | "fr", level: number) => void
+  onWheel: (on: boolean) => void
+  onDefrost: (on: boolean) => void
+  onKeeper: (mode: string) => void
+  onOverheat: (mode: string) => void
+}) {
+  const seats = live?.seats ?? {}
+  const cool = live?.cool ?? {}
+  const visibleSeats = SEATS.filter((id) => seats[id] != null || (id === "fl" || id === "fr") && cool[id] != null)
+  return (
+    <div className="max-h-[70vh] space-y-3 overflow-y-auto pr-1">
+      <Card title="Cabin">
+        <div className="flex items-center justify-center gap-3">
+          <Step onClick={() => onStep(-1)} label="Lower temperature" disabled={!unitsLoaded || phase === "sending"} />
+          <div className="min-w-24 text-center">
+            <p className="text-4xl font-semibold tabular-nums text-slate-50">{shown ?? "–"}<span className="text-lg text-slate-400">{unit}</span></p>
+            <p className="text-xs text-slate-500">{hvacOn ? "Climate is on" : hvacOn == null ? "Waiting for the car" : "Climate is off"}{live?.auto ? " · Auto" : ""}{live?.fan != null ? ` · Fan ${live.fan}` : ""}</p>
+          </div>
+          <Step onClick={() => onStep(1)} label="Raise temperature" disabled={!unitsLoaded || phase === "sending"} />
+        </div>
+        <ClimateFavorites tempF={tempF} unitsLoaded={unitsLoaded} cabinC={cabinC} onPick={onCabin} />
+        <div className="mt-3 flex gap-2">
+          <button type="button" className="min-h-11 flex-1 rounded-full text-sm font-semibold text-white disabled:opacity-60" style={{ background: "var(--color-accent)" }} disabled={phase === "sending" || phase === "sent"} onClick={onTurnOn}>Turn on</button>
+          <button type="button" className="min-h-11 flex-1 rounded-full bg-white/10 text-sm font-semibold text-slate-100 disabled:opacity-60" disabled={phase === "sending" || phase === "sent"} onClick={onTurnOff}>Turn off</button>
+        </div>
+      </Card>
+
+      {visibleSeats.length > 0 && (
+        <Card title="Seats">
+          <div className="mx-auto grid max-w-sm grid-cols-6 gap-2">
+            {visibleSeats.map((id) => (
+              <Seat
+                key={id}
+                id={id}
+                heat={seats[id]}
+                cool={id === "fl" || id === "fr" ? cool[id] : undefined}
+                onHeat={() => onSeat(id, nextLevel(seats[id]))}
+                onCool={() => { if (id === "fl" || id === "fr") onCool(id, nextLevel(cool[id])) }}
+              />
+            ))}
+          </div>
+          <p className="mt-2 text-center text-[11px] text-slate-500">Tap a seat to step the heat. Front seats can cool.</p>
+        </Card>
+      )}
+
+      {(live?.wheel != null || live?.front_defrost != null || live?.max_defrost != null || live?.rear_defrost != null) && (
+        <Card title="Wheel and defrost">
+          <div className="flex flex-wrap gap-2">
+            {live?.wheel != null && <Toggle label="Steering wheel" on={live.wheel} onClick={() => onWheel(!live.wheel)} />}
+            {(live?.front_defrost != null || live?.max_defrost != null) && (
+              <Toggle label="Max defrost" on={live?.max_defrost === true || live?.front_defrost === true} onClick={() => onDefrost(!(live?.max_defrost === true))} />
+            )}
+          </div>
+          {live?.rear_defrost != null && (
+            <p className="mt-2 text-xs text-slate-500">Rear defrost is {live.rear_defrost ? "on" : "off"}. This connection can show it, and the car changes it from the screen.</p>
+          )}
+        </Card>
+      )}
+
+      {(live?.keeper != null || live?.overheat != null) && (
+        <Card title="Modes">
+          {live?.keeper != null && (
+            <Segment label="Keep climate" value={live.keeper} options={[["off", "Off"], ["on", "On"], ["dog", "Dog"], ["camp", "Camp"]]} onPick={onKeeper} />
+          )}
+          {live?.overheat != null && (
+            <Segment label="Cabin overheat protection" value={live.overheat} options={[["off", "Off"], ["on", "On"], ["fan", "Fan"]]} onPick={onOverheat} />
+          )}
+          <p className="mt-2 text-[11px] text-slate-500">Dog, Camp, and overheat protection stay on after you leave the car.</p>
+        </Card>
+      )}
+      {note && <p className="text-sm text-slate-300">{note}</p>}
+    </div>
+  )
+}
+
+function nextLevel(current: number | undefined): number {
+  const level = current ?? 0
+  return level >= 3 ? 0 : level + 1
+}
+
+function Card({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
+      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">{title}</h3>
+      {children}
+    </section>
+  )
+}
+
+function Step({ onClick, label, disabled }: { onClick: () => void; label: string; disabled: boolean }) {
+  return <button type="button" aria-label={label} disabled={disabled} onClick={onClick} className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-xl text-slate-100 disabled:opacity-40">{label.startsWith("Lower") ? "–" : "+"}</button>
+}
+
+function Seat({ id, heat, cool, onHeat, onCool }: { id: SeatId; heat?: number; cool?: number; onHeat: () => void; onCool: () => void }) {
+  const span = id === "rc" ? "col-span-2" : "col-span-3"
+  return (
+    <div className={`${span} flex flex-col items-center gap-1`}>
+      <button type="button" onClick={onHeat} className="flex min-h-11 w-full flex-col items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] px-2 py-1 transition active:scale-[0.98]" aria-label={`${SEAT_LABEL[id]} heat ${heat ?? 0}`}>
+        <span className="text-[11px] text-slate-300">{SEAT_LABEL[id]}</span>
+        <Bars level={heat ?? 0} cool={false} />
+      </button>
+      {cool != null && (
+        <button type="button" onClick={onCool} className="min-h-11 w-full rounded-xl text-[11px] text-sky-200" aria-label={`${SEAT_LABEL[id]} cool ${cool}`}>
+          Cool <Bars level={cool} cool />
+        </button>
+      )}
+    </div>
+  )
+}
+
+function Bars({ level, cool }: { level: number; cool: boolean }) {
+  return (
+    <span className="mt-1 flex gap-0.5" aria-hidden>
+      {[1, 2, 3].map((step) => (
+        <span key={step} className="h-1.5 w-3 rounded-full" style={{ background: step <= level ? (cool ? "#7dd3fc" : "var(--color-accent)") : "rgba(255,255,255,0.15)" }} />
+      ))}
+    </span>
+  )
+}
+
+function Toggle({ label, on, onClick }: { label: string; on: boolean; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} aria-pressed={on} className="min-h-11 rounded-full px-4 text-sm font-medium text-slate-100" style={{ background: on ? "var(--color-accent)" : "rgba(255,255,255,0.08)" }}>
+      {label}{on ? " on" : " off"}
+    </button>
+  )
+}
+
+function Segment({ label, value, options, onPick }: { label: string; value: string; options: [string, string][]; onPick: (id: string) => void }) {
+  return (
+    <div className="mb-2">
+      <p className="mb-1 text-xs text-slate-400">{label}</p>
+      <div className="flex flex-wrap gap-1">
+        {options.map(([id, text]) => (
+          <button key={id} type="button" onClick={() => onPick(id)} aria-pressed={value === id} className="min-h-11 rounded-full px-3 text-sm text-slate-100" style={{ background: value === id ? "var(--color-accent)" : "rgba(255,255,255,0.08)" }}>{text}</button>
+        ))}
+      </div>
+    </div>
+  )
+}

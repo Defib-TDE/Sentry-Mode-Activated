@@ -505,13 +505,13 @@ export function ArchiveStep({ data, onChange }: StepProps) {
             What to Archive
           </p>
           {[
-            { field: "ARCHIVE_SAVEDCLIPS", label: "Saved Clips", def: "true" },
-            { field: "ARCHIVE_SENTRYCLIPS", label: "Sentry Clips", def: "true" },
-            { field: "ARCHIVE_RECENTCLIPS", label: "Recent Clips", def: "true" },
-            { field: "ARCHIVE_TRACKMODECLIPS", label: "Track Mode Clips", def: "true" },
-          ].map(({ field, label, def }) => (
+            { field: "ARCHIVE_SAVEDCLIPS", label: "Saved clips", detail: "Clips you saved with the dashcam button, the horn, or voice.", def: "true" },
+            { field: "ARCHIVE_SENTRYCLIPS", label: "Sentry clips", detail: "Recorded by Sentry Mode when something triggers it while parked.", def: "true" },
+            { field: "ARCHIVE_RECENTCLIPS", label: "Dashcam buffer (last ~hour)", detail: "Everything the car records while awake, overwritten after about an hour.", def: "true" },
+            { field: "ARCHIVE_TRACKMODECLIPS", label: "Track Mode clips", detail: "Only Performance cars with Track Mode record these.", def: "true" },
+          ].map(({ field, label, detail, def }) => (
             <div key={field}>
-              <label className="flex items-center gap-2">
+              <label className="flex min-h-11 items-center gap-2">
                 <input
                   type="checkbox"
                   checked={(data[field] ?? def) === "true"}
@@ -520,20 +520,16 @@ export function ArchiveStep({ data, onChange }: StepProps) {
                 />
                 <span className="text-sm text-slate-300">{label}</span>
               </label>
-              {field === "ARCHIVE_RECENTCLIPS" && (data.ARCHIVE_RECENTCLIPS ?? "true") === "true" && (
-                <div className="ml-6 space-y-1">
-                  <label className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={data.ARCHIVE_RECENTCLIPS_DRIVING_ONLY === "true"}
-                      onChange={(e) => onChange("ARCHIVE_RECENTCLIPS_DRIVING_ONLY", e.target.checked ? "true" : "false")}
-                      className="h-4 w-4 rounded border-white/20 bg-white/5 accent-blue-500"
-                    />
-                    <span className="text-sm text-slate-300">Only Recent Clips from driving</span>
-                  </label>
+              <p className="mb-2 ml-6 text-xs text-slate-500">{detail}</p>
+              {field === "ARCHIVE_RECENTCLIPS" && (
+                <div className="mb-2 ml-6 space-y-1">
+                  <div className="flex gap-2">
+                    <button type="button" aria-pressed={(data.ARCHIVE_RECENTCLIPS ?? "true") === "true" && data.ARCHIVE_RECENTCLIPS_DRIVING_ONLY !== "true"} disabled={(data.ARCHIVE_RECENTCLIPS ?? "true") !== "true"} className="min-h-11 flex-1 rounded-full text-sm text-slate-100 disabled:opacity-40" style={{ background: (data.ARCHIVE_RECENTCLIPS ?? "true") === "true" && data.ARCHIVE_RECENTCLIPS_DRIVING_ONLY !== "true" ? "var(--color-accent)" : "rgba(255,255,255,0.08)" }} onClick={() => onChange("ARCHIVE_RECENTCLIPS_DRIVING_ONLY", "false")}>All footage</button>
+                    <button type="button" aria-pressed={data.ARCHIVE_RECENTCLIPS_DRIVING_ONLY === "true"} disabled={(data.ARCHIVE_RECENTCLIPS ?? "true") !== "true"} className="min-h-11 flex-1 rounded-full text-sm text-slate-100 disabled:opacity-40" style={{ background: data.ARCHIVE_RECENTCLIPS_DRIVING_ONLY === "true" ? "var(--color-accent)" : "rgba(255,255,255,0.08)" }} onClick={() => onChange("ARCHIVE_RECENTCLIPS_DRIVING_ONLY", "true")}>Driving only</button>
+                  </div>
                   <p className="text-xs text-slate-500">
-                    Recent Clips recorded while the car was parked aren&apos;t archived. Cars that don&apos;t
-                    record driving data keep all their Recent Clips.
+                    Driving only keeps buffer clips where the car left Park. Cars that don&apos;t record driving data keep every clip.
+                    {(data.ARCHIVE_RECENTCLIPS ?? "true") !== "true" ? " Turn on the dashcam buffer to choose this." : ""}
                   </p>
                 </div>
               )}

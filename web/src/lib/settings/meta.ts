@@ -105,8 +105,8 @@ export const SETTINGS_META: Record<string, SettingMeta> = {
   // The archive loop and the temperature monitor read these from the saved
   // config where they use them (refresh_saved_settings), and the Pi sets the
   // CPU governor and dirty_background_bytes when they are saved.
-  ARCHIVE_RECENTCLIPS: live("footage", "Recent clips", { values: ON_OFF }),
-  ARCHIVE_RECENTCLIPS_DRIVING_ONLY: live("footage", "Only Recent Clips from driving", { values: ON_OFF }),
+  ARCHIVE_RECENTCLIPS: live("footage", "Dashcam buffer (last ~hour)", { values: ON_OFF }),
+  ARCHIVE_RECENTCLIPS_DRIVING_ONLY: live("footage", "Driving only", { values: ON_OFF }),
   ARCHIVE_SAVEDCLIPS: live("footage", "Saved clips", { values: ON_OFF }),
   ARCHIVE_SENTRYCLIPS: live("footage", "Sentry clips", { values: ON_OFF }),
   ARCHIVE_TRACKMODECLIPS: live("footage", "Track Mode clips", { values: ON_OFF }),

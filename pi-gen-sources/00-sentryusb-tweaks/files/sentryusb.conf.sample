@@ -82,11 +82,13 @@ export SHARE_PASSWORD='password'
 
 # Uncomment this to archive RecentClips in addition to SavedClips, SentryClips
 # and track mode clips.
+# Dashcam buffer (TeslaCam/RecentClips): everything recorded while awake.
+# The car overwrites it after about an hour. true archives all of it.
 #export ARCHIVE_RECENTCLIPS=true
 
-# With ARCHIVE_RECENTCLIPS on: only archive Recent Clips recorded while driving
-# (out of Park at any point). Clips from while parked are skipped. Cars that
-# don't record driving data keep all their Recent Clips.
+# Driving only: with the buffer on, keep clips where the car left Park and
+# skip footage recorded while parked the whole time. Cars without driving
+# data keep every clip.
 #export ARCHIVE_RECENTCLIPS_DRIVING_ONLY=true
 
 # SavedClips, SentryClips and track mode clips are archived by default, but

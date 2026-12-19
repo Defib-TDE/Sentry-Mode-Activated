@@ -1035,6 +1035,7 @@ pub(crate) async fn latest_car_sample(s: &AppState) -> Option<serde_json::Value>
                 "body_controller_seconds_ago": freshest_body_controller(body_controller_ts, read_bc_seen(now), now)
                     .map(|t| (now - t).max(0)),
                 "body": read_body_file(),
+                "climate": read_climate_file(),
             }))
         }
         None => Some(serde_json::json!({ "ts": null })),
@@ -1051,6 +1052,45 @@ fn read_bc_seen(now: i64) -> Option<i64> {
     let text = std::fs::read_to_string("/mutable/sentryusb-bc-seen").ok()?;
     let ts = text.trim().parse::<i64>().ok()?;
     (ts > 0 && ts <= now + 30).then_some(ts)
+}
+
+fn read_climate_file() -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string("/mutable/sentryusb-climate.json").ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Park is required before windows, the frunk, or the trunk move.
+pub(crate) fn require_parked() -> Result<(), &'static str> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (shift, _) = fresh_gate_shift_state(&read_gate_status(), now);
+    match shift.as_deref() {
+        Some("Park") | Some("P") => Ok(()),
+        Some(_) => Err("Park the car before that."),
+        None => Err("The gear is not known yet. Park the car, then try again."),
+    }
+}
+
+pub(crate) fn note_command_ok(name: &str) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(40).collect();
+    let _ = std::fs::write("/mutable/sentryusb-last-command.txt", format!("ts={now}\ncommand={safe}\n"));
+}
+
+pub(crate) fn last_command() -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string("/mutable/sentryusb-last-command.txt").ok()?;
+    let mut ts = None;
+    let mut command = None;
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("ts=") { ts = value.parse::<i64>().ok(); }
+        if let Some(value) = line.strip_prefix("command=") { command = Some(value.to_string()); }
+    }
+    Some(serde_json::json!({ "ts": ts, "command": command }))
 }
 
 fn read_body_file() -> Option<serde_json::Value> {
@@ -1088,7 +1128,11 @@ pub async fn ble_key_role() -> Json<serde_json::Value> {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| s == "owner" || s == "driver");
-    Json(serde_json::json!({ "role": role }))
+    Json(serde_json::json!({
+        "role": role,
+        "paired": std::path::Path::new("/root/.ble/paired").exists(),
+        "last_command": last_command(),
+    }))
 }
 
 /// POST /api/system/ble-force-poll signals the sampler with SIGUSR1 for one
