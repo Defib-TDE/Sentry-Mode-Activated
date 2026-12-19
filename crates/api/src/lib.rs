@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod energy;
+pub mod password;
 pub mod pi_extras;
 pub mod power_health;
 pub mod ai_local_actions;
@@ -47,6 +48,7 @@ pub mod ttl_cache;
 pub mod memory;
 pub mod logs;
 pub mod devices;
+pub mod remembered;
 pub mod cloud;
 pub mod snapshots;
 pub mod keep_accessory;

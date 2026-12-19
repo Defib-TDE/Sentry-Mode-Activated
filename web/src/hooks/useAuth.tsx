@@ -4,7 +4,7 @@ type AuthState = "loading" | "authenticated" | "unauthenticated"
 interface AuthContextValue {
   state: AuthState
   authRequired: boolean
-  login: (username: string, password: string) => Promise<string | null>
+  login: (username: string, password: string, remember?: boolean) => Promise<string | null>
   logout: () => Promise<void>
 }
 const AuthContext = createContext<AuthContextValue>({
@@ -64,12 +64,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     activeCheck.current = null
     return generation.current
   }
-  async function login(username: string, password: string): Promise<string | null> {
+  async function login(username: string, password: string, remember = false): Promise<string | null> {
     const ticket = beginMutation()
     try {
       const response = await fetch("/api/auth/login", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, remember }),
       })
       if (response.ok) {
         if (mounted.current && generation.current === ticket) setState("authenticated")

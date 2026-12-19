@@ -1210,6 +1210,17 @@ async fn unmount_cam(log: &mut RepairLog) {
         return;
     }
     let _ = run_capture(CMD_TIMEOUT, "sync", &[]).await;
+    let listed = run_capture(CMD_TIMEOUT, "findmnt", &["-n", "/mnt/cam"]).await;
+    if !listed.ok || listed.output.trim().is_empty() {
+        let _ = run_capture(CMD_TIMEOUT, "systemctl", &["reset-failed", "mnt-cam.mount"]).await;
+        return;
+    }
+    // One unmount, while the directory is still mounted, so systemd does
+    // not log exit 32 for a mount that is already gone.
+    let stopped = run_capture(CMD_TIMEOUT, "systemctl", &["stop", "mnt-cam.mount"]).await;
+    if stopped.ok {
+        return;
+    }
     for _ in 0..2 {
         let listed = run_capture(CMD_TIMEOUT, "findmnt", &["-n", "/mnt/cam"]).await;
         if !listed.ok || listed.output.trim().is_empty() {
