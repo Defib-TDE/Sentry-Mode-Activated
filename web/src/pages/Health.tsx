@@ -17,10 +17,15 @@ interface Throttle {
   soft_temp_occurred?: boolean
 }
 interface Ssd { vendor?: string; product?: string; speed_mbps?: number; driver?: string | null; usb2?: boolean }
+interface ThrottleEvent { ts: number; raw: string; under_now: boolean; under_past: boolean }
+interface RootFsck { recommended?: boolean; scheduled?: boolean; mount_count?: number | null; max_mount_count?: number | null }
 interface PowerHealth {
   ok?: boolean
   error?: string
   throttled?: Throttle | null
+  throttle_history?: ThrottleEvent[]
+  undervoltage_repeat?: boolean
+  root_fsck?: RootFsck | null
   ext5v_v?: number | null
   undervoltage_alarm?: boolean | null
   usb_max_current_enable?: number | null
@@ -40,13 +45,15 @@ function toneFor(bad: boolean, warn: boolean): "ok" | "warn" | "bad" {
 }
 
 export function HealthView({
-  status, power, drives, storage, error,
+  status, power, drives, storage, error, onScheduleFsck, fsckNote,
 }: {
   status: PiStatus | null
   power: PowerHealth | null
   drives: DrivesStatus | null
   storage: StorageHealth | null
   error: string | null
+  onScheduleFsck?: () => void
+  fsckNote?: string | null
 }) {
   const throttle = power?.throttled
   const underNow = !!throttle?.under_voltage_now || power?.undervoltage_alarm === true
@@ -118,6 +125,19 @@ export function HealthView({
             ["Soft temperature limit occurred", throttle?.soft_temp_occurred],
             ["PMIC undervoltage alarm", power?.undervoltage_alarm ?? undefined],
           ]} />
+          {(power?.throttle_history?.length ?? 0) > 0 && (
+            <ul className="mt-3 space-y-1 text-xs text-slate-400">
+              {power!.throttle_history!.slice(-6).reverse().map((event) => (
+                <li key={`${event.ts}-${event.raw}`}>
+                  {new Date(event.ts * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                  {" · "}{event.under_now ? "undervoltage now" : event.under_past ? "undervoltage earlier" : "throttle"}
+                </li>
+              ))}
+            </ul>
+          )}
+          {power?.undervoltage_repeat && (
+            <p className="mt-3 text-xs text-amber-200">Undervoltage has happened more than once lately. Check the power supply, the USB cable, and the Pi 5 USB current setting.</p>
+          )}
           <p className="mt-3 text-xs text-slate-500">
             Pi 5 USB current limit is {power?.usb_max_current_enable == null ? "unread" : power.usb_max_current_enable === 1 ? "raised" : "at the default"}.
             {" "}<Link className="text-blue-400 hover:underline" to="/settings?area=system">Change it in Settings</Link> if a hub is sagging the rail. A reboot applies the boot file.
@@ -149,6 +169,15 @@ export function HealthView({
             <Pair k="Free" v={status?.storage_health ? formatBytes(status.storage_health.free_bytes) : "—"} />
             <Pair k="Reserve" v={status?.storage_health ? formatBytes(status.storage_health.reserve_bytes) : "—"} />
           </dl>
+          {power?.root_fsck?.recommended && (
+            <div className="mt-3 rounded-lg border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-100">
+              <p>The root filesystem has reached its mount-count check. A check can run on the next reboot, only while the car is parked and nothing is archiving. Footage files are not checked.</p>
+              <button type="button" className="mt-2 min-h-11 rounded-full bg-white/10 px-4 text-sm font-medium text-slate-50" onClick={onScheduleFsck} disabled={!onScheduleFsck || power.root_fsck.scheduled}>
+                {power.root_fsck.scheduled ? "Check scheduled" : "Check on next reboot"}
+              </button>
+              {fsckNote && <p className="mt-2 text-slate-300">{fsckNote}</p>}
+            </div>
+          )}
           {(storage?.dmesg_errors?.length ?? 0) > 0 && (
             <ul className="mt-3 space-y-1 text-xs text-amber-200">
               {storage!.dmesg_errors!.slice(0, 4).map((line) => <li key={line}>{line}</li>)}
@@ -263,6 +292,21 @@ export default function Health() {
   const [drives, setDrives] = useState<DrivesStatus | null>(null)
   const [storage, setStorage] = useState<StorageHealth | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [fsckNote, setFsckNote] = useState<string | null>(null)
+  async function scheduleFsck() {
+    setFsckNote(null)
+    try {
+      const res = await fetch("/api/system/fsck-next-boot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: true }),
+      })
+      const body = await res.json().catch(() => ({}))
+      setFsckNote(res.ok ? "Scheduled. It runs the next time the Pi boots." : (typeof body.error === "string" ? body.error : "Couldn't schedule that."))
+    } catch {
+      setFsckNote("Couldn't schedule that.")
+    }
+  }
   useEffect(() => {
     let stop = false
     const load = async () => {
@@ -287,5 +331,5 @@ export default function Health() {
     const id = window.setInterval(() => { void load() }, 15_000)
     return () => { stop = true; window.clearInterval(id) }
   }, [])
-  return <HealthView status={status} power={power} drives={drives} storage={storage} error={error} />
+  return <HealthView status={status} power={power} drives={drives} storage={storage} error={error} onScheduleFsck={() => { void scheduleFsck() }} fsckNote={fsckNote} />
 }

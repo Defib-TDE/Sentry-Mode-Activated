@@ -62,6 +62,19 @@ const QUERY_TIMEOUT: Duration = Duration::from_secs(15);
 /// successful connection resets back to this value.
 const RECONNECT_BACKOFF_MIN: Duration = Duration::from_millis(1_500);
 const RECONNECT_BACKOFF_MAX: Duration = Duration::from_secs(30);
+const BOOT_WINDOW: Duration = Duration::from_secs(180);
+
+static PROCESS_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// Called once when the sampler starts, so the first few minutes can use a
+/// shorter scan and a quieter timeout line.
+pub fn note_process_start() {
+    let _ = PROCESS_START.set(std::time::Instant::now());
+}
+
+pub fn in_boot_window() -> bool {
+    PROCESS_START.get().is_some_and(|start| start.elapsed() < BOOT_WINDOW)
+}
 
 /// Rebuild the cached adapter after this many consecutive connect
 /// failures — self-heals a wedged bluez session / hci reset. Success
@@ -1546,7 +1559,7 @@ async fn handle_transport_error_if_any<T>(
                 .last_successful_query_at
                 .map(|t| t.elapsed().as_secs() as i64)
                 .unwrap_or(-1);
-            warn!(
+            let timeout_line = format!(
                 "PersistentSession: query response timeout (attempt {}/{}) — \
                  keeping link open, retry on next query (held={}s, last_ok={}s_ago): {:#}",
                 state.query_timeout_retries,
@@ -1558,6 +1571,11 @@ async fn handle_transport_error_if_any<T>(
                 last_ok_secs,
                 e,
             );
+            if in_boot_window() {
+                info!("{timeout_line}");
+            } else {
+                warn!("{timeout_line}");
+            }
             return;
         }
 
@@ -1959,7 +1977,8 @@ async fn ensure_connected(state: &mut SessionState) -> Result<()> {
     set_mgmt_advertising(hci_idx, false).await;
     let attempt = {
         let _adv = AdvSuspend::enter(state.adapter_name.as_deref());
-        match scan::scan_for_vin(&adapter, &state.vin, Duration::from_secs(30)).await {
+        let scan_for = if in_boot_window() { Duration::from_secs(8) } else { Duration::from_secs(30) };
+        match scan::scan_for_vin(&adapter, &state.vin, scan_for).await {
             Ok(scan_result) => {
                 // Capture RSSI + MAC before Connection::open consumes the peripheral.
                 let scan_rssi = scan_result.rssi;

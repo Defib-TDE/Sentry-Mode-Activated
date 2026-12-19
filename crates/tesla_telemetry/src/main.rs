@@ -22,6 +22,7 @@ mod config;
 mod db;
 mod diag_log;
 mod keep_accessory;
+mod key_pause;
 mod lock;
 mod sample;
 mod sample_ble;
@@ -377,6 +378,8 @@ async fn main() -> Result<()> {
     // takes over once the first state response lands.
     wait_for_clock_sync(Duration::from_secs(30)).await;
 
+    wait_for_bluetooth_adapter().await;
+    sentryusb_tesla_ble::manager::note_process_start();
     let conn = db::open_when_footage_ready().await?;
 
     // Background diagnostic logger — one line/min to
@@ -596,14 +599,19 @@ async fn main() -> Result<()> {
                         .await;
                     }
                 }
-                next_tick_at = tokio::time::Instant::now()
-                    + sentryusb_shell::command_followup::sooner(
+                let mut paced = sentryusb_shell::command_followup::sooner(
                         sleep,
                         sentryusb_shell::command_followup::load(std::path::Path::new(
                             sentryusb_shell::command_followup::PATH,
                         )),
                         sentryusb_shell::command_followup::unix_now(),
                     );
+                if let Some(wait) = key_pause::load(std::path::Path::new(key_pause::PATH))
+                    .and_then(|pause| key_pause::remaining(Some(pause), key_pause::unix_now()))
+                {
+                    paced = paced.max(wait);
+                }
+                next_tick_at = tokio::time::Instant::now() + paced;
             }
         }
     }
@@ -736,6 +744,27 @@ fn should_enter_quiet(
         && !keep_awake_active
 }
 
+/// Give BlueZ a moment after boot before the first scan. A missing adapter
+/// is logged once, not as a warning every minute.
+async fn wait_for_bluetooth_adapter() {
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let mut announced = false;
+    while Instant::now() < deadline {
+        if std::fs::read_dir("/sys/class/bluetooth").ok().and_then(|mut dir| dir.next()).is_some() {
+            if announced {
+                info!("bluetooth adapter is ready");
+            }
+            return;
+        }
+        if !announced {
+            info!("waiting for the bluetooth adapter before the first car session");
+            announced = true;
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    info!("bluetooth adapter was not seen; the first session will keep trying");
+}
+
 /// Whether the sampler should hold the car awake for an archive or nudge.
 /// Active polling keeps the car awake, so the hold only applies when BLE
 /// keep-awake is the user's method. With it off, the car sleeps on the
@@ -858,6 +887,12 @@ async fn tick(
             return (DISABLED_POLL, None);
         }
     };
+
+    if let Some(wait) = key_pause::load(std::path::Path::new(key_pause::PATH))
+        .and_then(|pause| key_pause::remaining(Some(pause), key_pause::unix_now()))
+    {
+        return (wait, Some(cfg));
+    }
 
     // Disabled / unconfigured checks BEFORE the session spawn. The old
     // order ensured the session first, which (a) kept a warm GATT
@@ -1107,6 +1142,7 @@ async fn tick(
                     Err(e) => {
                         connect_failed =
                             sentryusb_tesla_ble::manager::is_connect_failure(&e);
+                        note_sample_error(&e);
                         warn!("sample_body_controller failed: {e:#}");
                         (*last_user_presence, None)
                     }
@@ -1202,6 +1238,7 @@ async fn tick(
                         }
                     }
                     Err(e) => {
+                        note_sample_error(&e);
                         warn!("state drive probe in quiet+present failed: {e:#}");
                     }
                 }
@@ -1268,7 +1305,7 @@ async fn tick(
                                 any_ok = true;
                                 state_ok = true;
                             }
-                            Err(e) => warn!("parked-awake climate refresh failed: {e:#}"),
+                            Err(e) => { note_sample_error(&e); warn!("parked-awake climate refresh failed: {e:#}"); }
                         }
                         match sample_ble::sample_charge_ble(session).await {
                             Ok(c) => {
@@ -1293,7 +1330,7 @@ async fn tick(
                                 any_ok = true;
                                 state_ok = true;
                             }
-                            Err(e) => warn!("parked-awake charge refresh failed: {e:#}"),
+                            Err(e) => { note_sample_error(&e); warn!("parked-awake charge refresh failed: {e:#}"); }
                         }
                         // Closures refresh — gives us a sentry_mode
                         // update so a remotely-enabled sentry session
@@ -1311,7 +1348,7 @@ async fn tick(
                                 note_closures(&c);
                                 state_ok = true;
                             }
-                            Err(e) => warn!("parked-awake closures refresh failed: {e:#}"),
+                            Err(e) => { note_sample_error(&e); warn!("parked-awake closures refresh failed: {e:#}"); }
                         }
                         // Location not refreshed: Tesla only returns
                         // location_name in `state drive`, which Quiet
@@ -1559,6 +1596,7 @@ async fn tick(
                     if sentryusb_tesla_ble::manager::is_connect_failure(&e) {
                         connect_failed = true;
                     }
+                    note_sample_error(&e);
                     warn!("sample_drive failed: {e:#}");
                     false
                 }
@@ -1614,7 +1652,7 @@ async fn tick(
                             let _ = std::fs::write("/mutable/keep_accessory_gps.json", json);
                         }
                     }
-                    Err(e) => warn!("state-poll: location failed: {e:#}"),
+                    Err(e) => { note_sample_error(&e); warn!("state-poll: location failed: {e:#}"); }
                 }
             }
         }
@@ -1639,6 +1677,7 @@ async fn tick(
                     if sentryusb_tesla_ble::manager::is_connect_failure(&e) {
                         connect_failed = true;
                     }
+                    note_sample_error(&e);
                     warn!("sample_climate failed: {e:#}");
                     false
                 }
@@ -1703,6 +1742,7 @@ async fn tick(
                     if sentryusb_tesla_ble::manager::is_connect_failure(&e) {
                         connect_failed = true;
                     }
+                    note_sample_error(&e);
                     warn!("sample_charge failed: {e:#}");
                     false
                 }
@@ -1736,6 +1776,7 @@ async fn tick(
                     if sentryusb_tesla_ble::manager::is_connect_failure(&e) {
                         connect_failed = true;
                     }
+                    note_sample_error(&e);
                     warn!("sample_closures failed: {e:#}");
                     false
                 }
@@ -1761,6 +1802,7 @@ async fn tick(
                     true
                 }
                 Err(e) => {
+                    note_sample_error(&e);
                     warn!("sample_tires failed: {e:#}");
                     false
                 }
@@ -2094,14 +2136,35 @@ fn note_tires(ts: i64, fl: Option<f64>, fr: Option<f64>, rl: Option<f64>, rr: Op
     });
 }
 
-fn persist(conn: &Connection, sample: Sample) {
+fn persist(conn: &Connection, mut sample: Sample) {
+    // A street name is not kept on new rows. Older rows may still have one;
+    // the status API does not return it.
+    sample.location_name = None;
     let ts = sample.ts;
     let source = sample.source.clone();
     if let Err(e) = db::insert(conn, &sample) {
         error!("failed to insert telemetry sample (ts={ts}): {e}");
     } else {
+        key_pause::clear(std::path::Path::new(key_pause::PATH));
         debug!("inserted telemetry sample (ts={ts}, source={source})");
     }
+}
+
+fn note_sample_error(err: &anyhow::Error) {
+    let text = format!("{err:#}");
+    if !key_pause::is_rejected_text(&text) {
+        return;
+    }
+    let path = std::path::Path::new(key_pause::PATH);
+    let previous = key_pause::load(path).map(|pause| pause.count).unwrap_or(0);
+    let pause = key_pause::next_pause(previous, key_pause::unix_now());
+    if let Err(e) = key_pause::save(path, pause) {
+        warn!("could not record the key rejection ({e})");
+    }
+    info!(
+        "the car rejected this Pi's key; pausing vehicle polls for {}s",
+        key_pause::backoff_secs(pause.count)
+    );
 }
 
 /// Live gate inputs for the BLE card, overwritten each Active tick (not

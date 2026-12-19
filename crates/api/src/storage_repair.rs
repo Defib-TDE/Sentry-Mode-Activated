@@ -1192,14 +1192,58 @@ async fn fail_repair(
     }
 }
 
+/// `umount` exit 32, or the "not mounted" text, means the directory is already gone.
+pub(crate) fn unmount_already_gone(output: &str) -> bool {
+    let text = output.to_ascii_lowercase();
+    text.contains("not mounted") || text.contains("not found") || text.contains("no mount point")
+}
+
+/// A path this unmount is allowed to touch. Footage image files are not mounts.
+pub(crate) fn cam_unmount_target(path: &str) -> bool {
+    path == "/mnt/cam" && !path.ends_with(".bin") && !path.contains("/backingfiles/")
+}
+
+/// Unmount `/mnt/cam` without touching `/backingfiles/*.bin`. A busy mount
+/// is retried, then detached. Already-unmounted is success.
+async fn unmount_cam(log: &mut RepairLog) {
+    if !cam_unmount_target("/mnt/cam") {
+        return;
+    }
+    let _ = run_capture(CMD_TIMEOUT, "sync", &[]).await;
+    for _ in 0..2 {
+        let listed = run_capture(CMD_TIMEOUT, "findmnt", &["-n", "/mnt/cam"]).await;
+        if !listed.ok || listed.output.trim().is_empty() {
+            return;
+        }
+        let removed = run_capture(CMD_TIMEOUT, "umount", &["/mnt/cam"]).await;
+        if removed.ok || unmount_already_gone(&removed.output) {
+            return;
+        }
+        log.cmd("unmount", "umount /mnt/cam", &removed);
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    }
+    let lazy = run_capture(CMD_TIMEOUT, "umount", &["-l", "/mnt/cam"]).await;
+    if !lazy.ok && !unmount_already_gone(&lazy.output) {
+        log.cmd("unmount", "umount -l /mnt/cam", &lazy);
+    }
+}
+
 /// Unmount the footage drive and everything exposed from it, then prove
 /// the device is mounted nowhere.
 async fn release_mounts(log: &mut RepairLog, device: &str) -> bool {
     let mut mps: Vec<&str> = SUBMOUNTS.to_vec();
     mps.push(BACKINGFILES);
     for mp in mps {
+        if mp == "/mnt/cam" {
+            unmount_cam(log).await;
+            continue;
+        }
+        // Footage images under /backingfiles are not unmounted here by name.
+        if mp.ends_with(".bin") {
+            continue;
+        }
         let r = run_capture(CMD_TIMEOUT, "umount", &[mp]).await;
-        if !r.ok && !r.output.contains("not mounted") && !r.output.contains("not found") {
+        if !r.ok && !unmount_already_gone(&r.output) {
             log.cmd("unmount", &format!("umount {mp}"), &r);
         }
     }
@@ -1488,6 +1532,15 @@ async fn run_repair(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cam_unmount_ignores_a_missing_mount_and_refuses_image_files() {
+        assert!(unmount_already_gone("umount: /mnt/cam: not mounted."));
+        assert!(!unmount_already_gone("target is busy"));
+        assert!(cam_unmount_target("/mnt/cam"));
+        assert!(!cam_unmount_target("/backingfiles/cam_disk.bin"));
+        assert!(!cam_unmount_target("/mnt/cam/../backingfiles/snap.bin"));
+    }
 
     #[tokio::test]
     async fn repeat_corruption_notice_does_not_hold_repair_admission() {

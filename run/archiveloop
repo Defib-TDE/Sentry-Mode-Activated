@@ -1368,18 +1368,36 @@ function ensure_music_file_is_mounted () {
 
 function unmount_mount_point () {
   local mount_point="$1"
+  case "$mount_point" in
+    *.bin|*/backingfiles/*|*/snapshots/*)
+      log "refusing to unmount $mount_point"
+      return 0
+      ;;
+  esac
+  if ! findmnt --mountpoint "$mount_point" > /dev/null 2>&1
+  then
+    log "$mount_point is not mounted."
+    return 0
+  fi
   log "Unmounting $mount_point..."
-  if umount "$mount_point" >> "$LOG_FILE" 2>&1
+  # -i skips umount.sentryusb so this cannot call itself.
+  if umount -i "$mount_point" >> "$LOG_FILE" 2>&1
   then
     log "Unmounted $mount_point."
+    return 0
+  fi
+  sleep 0.4
+  if umount -i "$mount_point" >> "$LOG_FILE" 2>&1
+  then
+    log "Unmounted $mount_point."
+    return 0
+  fi
+  log "Failed to unmount $mount_point, trying lazy unmount."
+  if umount -i -l "$mount_point" >> "$LOG_FILE" 2>&1
+  then
+    log "lazily unmounted $mount_point"
   else
-    log "Failed to unmount $mount_point, trying lazy unmount."
-    if umount -l "$mount_point" >> "$LOG_FILE" 2>&1
-    then
-      log "lazily unmounted $mount_point"
-    else
-      log "lazy unmount failed"
-    fi
+    log "lazy unmount failed"
   fi
 }
 
