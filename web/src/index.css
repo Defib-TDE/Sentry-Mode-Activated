@@ -439,6 +439,21 @@ html[data-theme="light"] .buffer-choice:disabled { background: #e6ebf2; color: #
 html[data-theme="light"] .owner-note { color: #92400e; }
 .control-state-on { color: #93c5fd; }
 html[data-theme="light"] .control-state-on { color: #1d4ed8; }
+.icon-hit { border-radius: 9999px; background: rgba(255, 255, 255, 0.1); color: #e6e9ef; }
+html[data-theme="light"] .icon-hit { background: #e6ebf2; color: #12181f; }
+.control-well { background: rgba(255, 255, 255, 0.08); color: #e6e9ef; }
+html[data-theme="light"] .control-well { background: #e6ebf2; color: #12181f; }
+.climate-card { border-color: rgba(255, 255, 255, 0.1); background: rgba(0, 0, 0, 0.03); }
+html[data-theme="light"] .climate-card { border-color: #d5dde6; background: #f7f9fb; }
+.seat-tile { border-color: rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.05); --heat-track: rgba(255, 255, 255, 0.16); }
+html[data-theme="light"] .seat-tile { border-color: #b7c2d0; background: #ffffff; --heat-track: #d5dde6; }
+.heat-track { gap: 3px; background: transparent; }
+.heat-track > span { border-radius: 999px; background: var(--heat-track); }
+.heat-track > span.heat-fill { background: var(--color-accent); }
+.heat-track > span.cool-fill { background: #38bdf8; }
+html[data-theme="light"] .heat-track > span.cool-fill { background: #0369a1; }
+html[data-theme="light"] .seat-cool { border-color: #d5dde6; }
+html[data-theme="light"] .key-card { border-color: #b7c2d0; background: #ffffff; }
 
 /* Mono elements */
 code, pre, .font-mono {

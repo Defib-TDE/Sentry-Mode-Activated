@@ -50,7 +50,7 @@ export function ClimateSheet({
 
       {visibleSeats.length > 0 && (
         <Card title="Seats">
-          <div className="mx-auto max-w-sm space-y-2">
+          <div className="space-y-2">
             <div className="grid grid-cols-2 gap-2">
               {(["fl", "fr"] as const).filter((id) => visibleSeats.includes(id)).map((id) => (
                 <Seat key={id} id={id} heat={seats[id]} cool={cool[id]} onHeat={() => onSeat(id, nextLevel(seats[id]))} onCool={() => onCool(id, nextLevel(cool[id]))} />
@@ -105,7 +105,7 @@ function nextLevel(current: number | undefined): number {
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="rounded-2xl border border-white/10 bg-black/[0.03] p-2.5">
+    <section className="climate-card rounded-2xl border p-2.5">
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</h3>
       {children}
     </section>
@@ -117,15 +117,17 @@ function Step({ onClick, label, disabled }: { onClick: () => void; label: string
 }
 
 function Seat({ id, heat, cool, onHeat, onCool }: { id: SeatId; heat?: number; cool?: number; onHeat: () => void; onCool?: () => void }) {
+  const heatLevel = heat ?? 0
   return (
-    <div className="flex min-h-[4.5rem] flex-col items-stretch justify-center gap-1 rounded-2xl border border-white/10 bg-white/[0.04] px-2 py-2">
-      <button type="button" onClick={onHeat} className="flex min-h-11 flex-col items-center justify-center" aria-label={`${SEAT_LABEL[id]} heat ${heat ?? 0}`}>
-        <span className="text-xs font-medium text-slate-200">{SEAT_LABEL[id]}</span>
-        <Bars level={heat ?? 0} cool={false} />
+    <div className="seat-tile flex h-full flex-col rounded-2xl border px-1.5 py-2">
+      <button type="button" onClick={onHeat} className="flex min-h-11 flex-1 flex-col items-center justify-center gap-1" aria-label={`${SEAT_LABEL[id]} heat ${heatLevel} of 3`}>
+        <span className="text-center text-xs font-semibold leading-tight text-slate-100">{SEAT_LABEL[id]}</span>
+        <span className="text-lg font-semibold tabular-nums leading-none text-slate-50">{heatLevel}</span>
+        <Bars level={heatLevel} cool={false} />
       </button>
       {cool != null && onCool && (
-        <button type="button" onClick={onCool} className="seat-cool flex min-h-11 flex-col items-center justify-center text-[11px] font-medium" aria-label={`${SEAT_LABEL[id]} cool ${cool}`}>
-          Cool
+        <button type="button" onClick={onCool} className="seat-cool mt-1 flex min-h-11 flex-col items-center justify-center gap-1 border-t pt-1 text-[11px] font-semibold" aria-label={`${SEAT_LABEL[id]} cool ${cool} of 3`}>
+          Cool {cool}
           <Bars level={cool} cool />
         </button>
       )}
@@ -135,9 +137,9 @@ function Seat({ id, heat, cool, onHeat, onCool }: { id: SeatId; heat?: number; c
 
 function Bars({ level, cool }: { level: number; cool: boolean }) {
   return (
-    <span className="mt-1 flex gap-0.5" aria-hidden>
+    <span className="heat-track mt-0.5 flex h-2.5 w-full max-w-16 overflow-hidden rounded-full" aria-hidden>
       {[1, 2, 3].map((step) => (
-        <span key={step} className="h-1.5 w-3 rounded-full" style={{ background: step <= level ? (cool ? "#7dd3fc" : "var(--color-accent)") : "rgba(255,255,255,0.15)" }} />
+        <span key={step} className={`h-full flex-1 ${step <= level ? (cool ? "cool-fill" : "heat-fill") : ""}`} />
       ))}
     </span>
   )

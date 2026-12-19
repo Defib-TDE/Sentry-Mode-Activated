@@ -8,7 +8,7 @@ import { wsClient } from "@/lib/ws"
 export function KeyRoleSummary({ role, paired, working, last }: { role: "driver" | "owner" | null; paired: boolean; working: boolean; last: string | null }) {
   const roleLabel = role === "driver" ? "Driver" : role === "owner" ? "Owner" : "Not recorded"
   return (
-    <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
+    <div className="key-card rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-sm font-semibold text-slate-100">Key role · {roleLabel}</p>

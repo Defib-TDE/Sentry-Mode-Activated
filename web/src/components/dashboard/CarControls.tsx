@@ -246,10 +246,10 @@ export function CarControls({
                 setDragId(null)
                 void saveLayout(next)
               }} className="flex min-h-11 items-center gap-1 rounded-xl border border-white/10 bg-white/[0.04] px-1">
-                <button type="button" className="flex h-11 w-11 shrink-0 items-center justify-center text-slate-400" aria-label={`Drag ${item.label}`}><GripIcon /></button>
+                <button type="button" className="icon-hit flex h-11 w-11 shrink-0 items-center justify-center" aria-label={`Drag ${item.label}`}><GripIcon /></button>
                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-100">{item.label}</span>
-                <button type="button" className="flex h-11 w-11 items-center justify-center rounded-full text-slate-300 disabled:opacity-30" aria-label={`Move ${item.label} up`} disabled={!on || index === 0} onClick={() => { if (index > 0) { const next = [...layout]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; void saveLayout(next) } }}><Chevron direction="up" /></button>
-                <button type="button" className="flex h-11 w-11 items-center justify-center rounded-full text-slate-300 disabled:opacity-30" aria-label={`Move ${item.label} down`} disabled={!on || index === layout.length - 1} onClick={() => { if (index >= 0 && index < layout.length - 1) { const next = [...layout]; [next[index + 1], next[index]] = [next[index], next[index + 1]]; void saveLayout(next) } }}><Chevron direction="down" /></button>
+                <button type="button" className="icon-hit flex h-11 w-11 items-center justify-center disabled:opacity-35" aria-label={`Move ${item.label} up`} disabled={!on || index === 0} onClick={() => { if (index > 0) { const next = [...layout]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; void saveLayout(next) } }}><Chevron direction="up" /></button>
+                <button type="button" className="icon-hit flex h-11 w-11 items-center justify-center disabled:opacity-35" aria-label={`Move ${item.label} down`} disabled={!on || index === layout.length - 1} onClick={() => { if (index >= 0 && index < layout.length - 1) { const next = [...layout]; [next[index + 1], next[index]] = [next[index], next[index + 1]]; void saveLayout(next) } }}><Chevron direction="down" /></button>
                 <span className="flex h-11 w-11 items-center justify-center"><RowSwitch label={`Show ${item.label}`} checked={on} onChange={(next) => void saveLayout(next ? [...layout, item.id] : layout.filter((id) => id !== item.id))} /></span>
               </div>
             )
@@ -396,7 +396,7 @@ function GearIcon() {
 function Control({ label, state, active, icon, onClick }: { label: string; state: string | null; active: boolean; icon: ReactNode; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} aria-label={state == null ? `${label}, unknown` : `${label}, ${state}`} className="flex w-full flex-col items-center gap-2">
-      <span className={`flex h-[4.5rem] w-[4.5rem] items-center justify-center rounded-[1.6rem] transition active:scale-95 ${active ? "bg-blue-500 text-white shadow-[0_0_28px_rgba(59,130,246,0.55)]" : "bg-white/[0.06] text-slate-300"}`}>
+      <span className={`flex h-[4.5rem] w-[4.5rem] items-center justify-center rounded-[1.6rem] transition active:scale-95 ${active ? "bg-blue-500 text-white shadow-[0_0_28px_rgba(59,130,246,0.55)]" : "control-well"}`}>
         {icon}
       </span>
       <span className="text-sm font-medium text-slate-100">{label}</span>
@@ -453,14 +453,14 @@ function iconFor(id: string) {
 function GripIcon() {
   return (
     <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor" aria-hidden>
-      {[6, 12, 18].flatMap((y) => [8, 16].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.4" />))}
+      {[6, 12, 18].flatMap((y) => [8, 16].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.7" />))}
     </svg>
   )
 }
 
 function Chevron({ direction }: { direction: "up" | "down" }) {
   return (
-    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+    <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden>
       <path d={direction === "up" ? "M6 14l6-6 6 6" : "M6 10l6 6 6-6"} strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
