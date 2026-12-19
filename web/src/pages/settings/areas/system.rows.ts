@@ -9,6 +9,7 @@ export const rows: SearchRow[] = [
     id: "pi-tools", label: "Health check", group: "This Pi",
     keywords: "speed test usb connect disconnect drives restart reboot",
   },
+  { id: "VIEWER_HTTP2", label: "Secure multi-camera viewer", group: "Viewer", keywords: "http2 https certificate cameras streams caddy fallback" },
   { id: "ENERGY_PAGE_ENABLED", label: "Energy page", group: "Car data & Pi extras", keywords: "kwh wh/mi sentry drain battery rated range" },
   { id: "USB_WATCHDOG_ENABLED", label: "USB watchdog", group: "Car data & Pi extras", keywords: "gadget reconnect car stopped using the drive" },
   { id: "CLEAN_SHUTDOWN_ENABLED", label: "Clean shutdown", group: "Car data & Pi extras", keywords: "unmount gadget loop xfs marker" },

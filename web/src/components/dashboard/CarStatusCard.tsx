@@ -54,6 +54,7 @@ export interface CarStatusSample {
   tire_rr_psi?: number | null
   // Field ages can exceed the envelope age when one poll source fails.
   hvac_on?: boolean | null
+  climate?: import("@/lib/climateLive").ClimateLive | null
   sentry_mode?: string | null
   driver_temp_setting_c?: number | null
   body?: {
@@ -485,7 +486,25 @@ function ChargingControls({
     setFailed(false)
     try {
       await sendChargingAction(request)
-      setFeedback("Command sent. Waiting for fresh vehicle data.")
+      window.dispatchEvent(new CustomEvent("sentryusb-command"))
+      const started = Date.now()
+      setFeedback("Sent. This confirms in a few seconds.")
+      while (Date.now() - started < 30_000) {
+        await new Promise((resolve) => window.setTimeout(resolve, 2_000))
+        const fresh = await fetch("/api/charging/current").then((res) => res.ok ? res.json() : null).catch(() => null) as { charging?: boolean; chargingAmps?: number | null; limitSoc?: number | null } | null
+        const matched = kind === "toggle"
+          ? fresh?.charging === (request.action === "start")
+          : kind === "amps"
+            ? fresh?.chargingAmps != null && "value" in request && Math.round(fresh.chargingAmps) === Math.round(request.value)
+            : fresh?.limitSoc != null && "value" in request && Math.round(fresh.limitSoc) === Math.round(request.value)
+        if (matched) {
+          setFeedback("Confirmed.")
+          setPending(null)
+          return
+        }
+      }
+      setFailed(true)
+      setFeedback("Not confirmed. The car did not show that change. You can try again.")
     } catch (error) {
       setFailed(true)
       setFeedback(error instanceof Error ? error.message : "Charging command failed")

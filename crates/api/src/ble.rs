@@ -7,7 +7,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use sentryusb_ble_health::{
-    DEFAULT_HEALTH_PATH, HealthInput, HealthRecord, Severity, classify_health, read_at,
+    DEFAULT_HEALTH_PATH, HealthInput, HealthRecord, HealthStatus, Severity, classify_health, read_at,
 };
 
 use crate::router::AppState;
@@ -591,13 +591,22 @@ pub async fn ble_connected(
         last,
         health_record.is_some(),
     );
-    let health = classify_health(&HealthInput {
+    let mut health = classify_health(&HealthInput {
         record: health_record,
         last_authenticated_success_ts: last,
         radio_owner: radio_owner.as_deref(),
         archiving,
         now_ts: now,
     });
+    if std::path::Path::new("/mutable/sentryusb-ble-key-rejected").is_file() {
+        health = HealthStatus {
+            severity: sentryusb_ble_health::Severity::Red,
+            code: "repair_required",
+            since_ts: health.since_ts,
+            label: "Re-pair required",
+            guidance: "Open Settings, select Re-pair, then tap your key card on the center console.",
+        };
+    }
 
     (
         StatusCode::OK,
@@ -746,9 +755,14 @@ pub(crate) fn invalidate_latest_sample() {
 /// The steady poll is left alone. SIGUSR2 only wakes the sampler; it does
 /// not request the full-state poll that SIGUSR1 does.
 pub(crate) async fn arm_confirmation(command: &str, temp_c: Option<f64>) {
+    arm_confirmation_detail(command, temp_c, temp_c, None).await;
+}
+
+/// Same confirmation, with the seat, mode, limit or amps the command set.
+pub(crate) async fn arm_confirmation_detail(command: &str, temp_c: Option<f64>, value: Option<f64>, target: Option<&str>) {
     use sentryusb_shell::command_followup::{self, PATH};
     let now = command_followup::unix_now();
-    if let Some(plan) = command_followup::plan(command, temp_c, now) {
+    if let Some(plan) = command_followup::plan(command, temp_c, value, target, now) {
         if let Err(e) = command_followup::save(std::path::Path::new(PATH), plan) {
             tracing::warn!("command confirmation was not armed ({e})");
         }
@@ -979,13 +993,22 @@ pub(crate) async fn latest_car_sample(s: &AppState) -> Option<serde_json::Value>
         )) => {
             // Return only a derived at-home boolean. Read the uncached geofence
             // only when a fix exists so moves apply on the next request.
-            let at_home = latitude
-                .zip(longitude)
+            let located = latitude.zip(longitude);
+            let at_home = located
                 .and_then(|(la, lo)| {
                     home_geofence()
                         .map(|(hla, hlo, r)| distance_m(la, crate::normalize_lon(lo), hla, hlo) <= r)
                 })
                 .unwrap_or(false);
+            // Street names and coordinates stay out of this response. Older
+            // rows may still hold a name; it is not returned. place is only
+            // home, away, or unknown.
+            let place = if located.is_some() {
+                if at_home { "home" } else { "away" }
+            } else {
+                "unknown"
+            };
+            let _ = location_name;
             Some(serde_json::json!({
                 "ts": ts,
                 "seconds_ago": (now - ts).max(0),
@@ -1001,7 +1024,7 @@ pub(crate) async fn latest_car_sample(s: &AppState) -> Option<serde_json::Value>
                 "tire_rl_psi": tire_rl_psi.map(|(v, _)| v),
                 "tire_rr_psi": tire_rr_psi.map(|(v, _)| v),
                 "odometer_mi": odometer_mi,
-                "location_name": location_name,
+                "place": place,
                 "at_home": at_home,
                 "field_secs_ago": field_secs_ago(
                     now,
@@ -1017,6 +1040,7 @@ pub(crate) async fn latest_car_sample(s: &AppState) -> Option<serde_json::Value>
                 "body_controller_seconds_ago": freshest_body_controller(body_controller_ts, read_bc_seen(now), now)
                     .map(|t| (now - t).max(0)),
                 "body": read_body_file(),
+                "climate": read_climate_file(),
             }))
         }
         None => Some(serde_json::json!({ "ts": null })),
@@ -1033,6 +1057,45 @@ fn read_bc_seen(now: i64) -> Option<i64> {
     let text = std::fs::read_to_string("/mutable/sentryusb-bc-seen").ok()?;
     let ts = text.trim().parse::<i64>().ok()?;
     (ts > 0 && ts <= now + 30).then_some(ts)
+}
+
+fn read_climate_file() -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string("/mutable/sentryusb-climate.json").ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Park is required before windows, the frunk, or the trunk move.
+pub(crate) fn require_parked() -> Result<(), &'static str> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (shift, _) = fresh_gate_shift_state(&read_gate_status(), now);
+    match shift.as_deref() {
+        Some("Park") | Some("P") => Ok(()),
+        Some(_) => Err("Park the car before that."),
+        None => Err("The gear is not known yet. Park the car, then try again."),
+    }
+}
+
+pub(crate) fn note_command_ok(name: &str) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(40).collect();
+    let _ = std::fs::write("/mutable/sentryusb-last-command.txt", format!("ts={now}\ncommand={safe}\n"));
+}
+
+pub(crate) fn last_command() -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string("/mutable/sentryusb-last-command.txt").ok()?;
+    let mut ts = None;
+    let mut command = None;
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("ts=") { ts = value.parse::<i64>().ok(); }
+        if let Some(value) = line.strip_prefix("command=") { command = Some(value.to_string()); }
+    }
+    Some(serde_json::json!({ "ts": ts, "command": command }))
 }
 
 fn read_body_file() -> Option<serde_json::Value> {
@@ -1070,7 +1133,11 @@ pub async fn ble_key_role() -> Json<serde_json::Value> {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| s == "owner" || s == "driver");
-    Json(serde_json::json!({ "role": role }))
+    Json(serde_json::json!({
+        "role": role,
+        "paired": std::path::Path::new("/root/.ble/paired").exists(),
+        "last_command": last_command(),
+    }))
 }
 
 /// POST /api/system/ble-force-poll signals the sampler with SIGUSR1 for one

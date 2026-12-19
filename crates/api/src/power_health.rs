@@ -13,6 +13,7 @@ use axum::Json;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
+const THROTTLE_HISTORY: &str = "/mutable/sentryusb-throttle-history.json";
 const SHUTDOWN_LOG: &str = "/mutable/shutdown-trace.log";
 const WATCHDOG_LOG: &str = "/mutable/usb-watchdog.log";
 const WATCHDOG_HISTORY: &str = "/mutable/usb-watchdog.history";
@@ -27,6 +28,9 @@ pub async fn power_health() -> (StatusCode, Json<Value>) {
 
 fn collect() -> Value {
     let throttled_text = command_out("vcgencmd", &["get_throttled"]);
+    let throttled = throttled_text.as_deref().map(throttled_report);
+    let history = record_throttle_history(Path::new(THROTTLE_HISTORY), throttled.as_ref(), unix_now());
+    let fsck = root_fsck_advice();
     let ext5v = command_out("vcgencmd", &["pmic_read_adc", "EXT5V_V"])
         .as_deref()
         .and_then(parse_adc_volts);
@@ -35,7 +39,10 @@ fn collect() -> Value {
         .and_then(parse_config_int);
     json!({
         "ok": true,
-        "throttled": throttled_text.as_deref().map(throttled_report),
+        "throttled": throttled,
+        "throttle_history": history,
+        "undervoltage_repeat": undervoltage_repeat(&history, unix_now()),
+        "root_fsck": fsck,
         "ext5v_v": ext5v,
         "undervoltage_alarm": undervoltage_alarm(),
         "usb_max_current_enable": usb_max,
@@ -45,6 +52,118 @@ fn collect() -> Value {
         "stalls": gadget_stalls(),
         "udc": udc_report(),
     })
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ThrottleEvent {
+    ts: i64,
+    raw: String,
+    under_now: bool,
+    under_past: bool,
+}
+
+fn noteworthy(report: &Value) -> bool {
+    report["under_voltage_now"].as_bool() == Some(true)
+        || report["under_voltage_occurred"].as_bool() == Some(true)
+        || report["throttled_now"].as_bool() == Some(true)
+        || report["throttled_occurred"].as_bool() == Some(true)
+}
+
+/// Keep a short history across boots. The same flag is not written again
+/// within an hour.
+pub(crate) fn record_throttle_history(path: &Path, report: Option<&Value>, now: i64) -> Vec<ThrottleEvent> {
+    let mut events: Vec<ThrottleEvent> = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    if let Some(report) = report.filter(|report| noteworthy(report)) {
+        let raw = report["raw"].as_str().unwrap_or("").to_string();
+        let recent = events.last().is_some_and(|event| event.raw == raw && now.saturating_sub(event.ts) < 3600);
+        if !recent {
+            events.push(ThrottleEvent {
+                ts: now,
+                raw,
+                under_now: report["under_voltage_now"].as_bool() == Some(true),
+                under_past: report["under_voltage_occurred"].as_bool() == Some(true),
+            });
+        }
+    }
+    if events.len() > 40 {
+        events.drain(0..events.len() - 40);
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(bytes) = serde_json::to_vec(&events) {
+        let _ = std::fs::write(path, bytes);
+    }
+    events
+}
+
+pub(crate) fn undervoltage_repeat(events: &[ThrottleEvent], now: i64) -> bool {
+    events.iter().filter(|event| (event.under_now || event.under_past) && now.saturating_sub(event.ts) <= 7 * 24 * 3600).count() >= 2
+}
+
+pub(crate) fn parse_tune2fs(text: &str) -> (Option<i64>, Option<i64>) {
+    let mut count = None;
+    let mut max = None;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once(':') else { continue };
+        let value = value.trim();
+        if key.trim() == "Mount count" {
+            count = value.parse().ok();
+        } else if key.trim() == "Maximum mount count" {
+            max = value.parse().ok();
+        }
+    }
+    (count, max)
+}
+
+pub(crate) fn fsck_recommended(count: Option<i64>, max: Option<i64>) -> bool {
+    match (count, max) {
+        (Some(count), Some(max)) if max > 0 => count >= max,
+        _ => false,
+    }
+}
+
+fn root_fsck_advice() -> Value {
+    let source = command_out("findmnt", &["-n", "-o", "SOURCE", "/"]);
+    let details = source.as_deref().and_then(|dev| command_out("tune2fs", &["-l", dev.trim()]));
+    let (count, max) = details.as_deref().map(parse_tune2fs).unwrap_or((None, None));
+    json!({
+        "device": source.as_deref().map(str::trim),
+        "mount_count": count,
+        "max_mount_count": max,
+        "recommended": fsck_recommended(count, max),
+        "scheduled": Path::new("/forcefsck").is_file(),
+    })
+}
+
+/// Schedule a root check on the next boot. Does not run fsck now and does
+/// not touch footage images.
+pub async fn schedule_fsck(Json(body): Json<Value>) -> (StatusCode, Json<Value>) {
+    if body.get("confirm").and_then(|v| v.as_bool()) != Some(true) {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": "Confirm the check first."})));
+    }
+    if crate::drives_handler::is_archiving() {
+        return (StatusCode::CONFLICT, Json(json!({"ok": false, "error": "Wait until archiving has finished."})));
+    }
+    let shift = std::fs::read_to_string("/mutable/sentryusb-ble-gate.txt").unwrap_or_default();
+    let moving = shift.lines().any(|line| {
+        let value = line.strip_prefix("shift_state=").unwrap_or("").trim();
+        matches!(value, "Drive" | "Reverse" | "Neutral" | "D" | "R" | "N")
+    });
+    if moving {
+        return (StatusCode::CONFLICT, Json(json!({"ok": false, "error": "The car needs to be parked."})));
+    }
+    if let Err(e) = std::fs::write("/forcefsck", b"") {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "error": format!("Couldn't schedule the check: {e}")})));
+    }
+    (StatusCode::OK, Json(json!({"ok": true, "scheduled": true})))
 }
 
 fn command_out(bin: &str, args: &[&str]) -> Option<String> {
@@ -385,5 +504,26 @@ mod tests {
         assert_eq!(from_block[0]["vendor"], "152d");
         assert_eq!(from_block[0]["product"], "0580");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn undervoltage_history_survives_and_a_repeat_is_called_out() {
+        let dir = std::env::temp_dir().join(format!("throttle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.json");
+        let report = throttled_report("throttled=0x50000");
+        let first = record_throttle_history(&path, Some(&report), 1_000);
+        assert_eq!(first.len(), 1);
+        let again = record_throttle_history(&path, Some(&report), 1_100);
+        assert_eq!(again.len(), 1);
+        let later = record_throttle_history(&path, Some(&report), 1_000 + 5_000);
+        assert_eq!(later.len(), 2);
+        assert!(undervoltage_repeat(&later, 1_000 + 5_000));
+        let text = "Mount count:              40\nMaximum mount count:      39\n";
+        assert_eq!(parse_tune2fs(text), (Some(40), Some(39)));
+        assert!(fsck_recommended(Some(40), Some(39)));
+        assert!(!fsck_recommended(Some(2), Some(-1)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

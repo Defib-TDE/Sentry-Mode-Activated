@@ -471,6 +471,8 @@ fn remember_role(role: PairingRole) {
     };
     let _ = std::fs::create_dir_all("/root/.sentryusb");
     let _ = std::fs::write("/root/.sentryusb/ble-key-role", name);
+    // A new pairing is the way out of the rejected-key pause.
+    let _ = std::fs::remove_file("/mutable/sentryusb-ble-key-rejected");
 }
 
 /// Send `session-info` over the daemon IPC socket and map the reply to

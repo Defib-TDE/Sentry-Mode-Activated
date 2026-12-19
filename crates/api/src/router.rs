@@ -45,6 +45,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/status", get(crate::status::get_status_http))
         .route("/api/energy", get(crate::energy::get_energy))
         .route("/api/system/power-health", get(crate::power_health::power_health))
+        .route("/api/system/fsck-next-boot", post(crate::power_health::schedule_fsck))
         .route(
             "/api/dashboard-snapshot",
             get(crate::status::dashboard_snapshot),
@@ -56,7 +57,10 @@ pub fn build_router(state: AppState) -> Router {
         // Auth
         .route("/api/auth/login", post(crate::auth::handle_login))
         .route("/api/auth/logout", post(crate::auth::handle_logout))
+        .route("/api/auth/logout-all", post(crate::auth::handle_logout_all))
         .route("/api/auth/check", get(crate::auth::handle_auth_check))
+        .route("/api/auth/devices", get(crate::auth::handle_devices))
+        .route("/api/auth/devices/{id}", axum::routing::delete(crate::auth::handle_revoke_device))
         // Setup
         .route("/api/setup/status", get(crate::setup::get_setup_status))
         .route("/api/setup/config", get(crate::setup::get_setup_config).put(crate::setup::save_setup_config))
@@ -71,6 +75,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/snapshots/{id}", delete(crate::snapshots::delete_snapshot))
         .route("/api/backingfiles/free-space", get(crate::snapshots::get_free_space))
         // Clips
+        .route("/api/viewer-http2", get(crate::viewer_http2::status))
+        .route("/api/viewer-http2/ca", get(crate::viewer_http2::ca))
+        .route("/api/viewer-http2/fallback", post(crate::viewer_http2::fallback))
         .route("/api/clips", get(crate::clips::get_clips))
         .route("/api/clips/telemetry", get(crate::clips::get_clip_telemetry))
         .route("/api/clips/freshness", get(crate::clips_refresh::get_freshness))
@@ -172,6 +179,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/system/wifi-firmware/rollback", post(crate::wifi_firmware::rollback))
         .route("/api/wifi/networks", get(crate::wifi_manage::networks))
         .route("/api/wifi/switch", post(crate::wifi_manage::switch_network))
+        .route("/api/wifi/forget", post(crate::wifi_manage::forget))
+        .route("/api/wifi/edit", post(crate::wifi_manage::edit))
         .route("/api/car/command", post(crate::car_controls::car_command))
         // Storage repair
         .route("/api/storage/health", get(crate::storage_repair::storage_health))

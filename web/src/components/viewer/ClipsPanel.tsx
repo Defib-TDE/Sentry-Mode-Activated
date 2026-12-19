@@ -91,7 +91,7 @@ export default function ClipsPanel({
         ))}
       </div>
 
-      {selected && event?.reason && <EventSummary event={event} />}
+      {selected && event?.reason && <EventSummary event={event} context={selected.context} />}
 
       <div className="min-h-0 flex-1 overflow-y-auto border-t border-white/5 p-1.5">
         {loading ? (
@@ -203,7 +203,7 @@ export default function ClipsPanel({
 }
 
 // What happened in the selected Sentry or Saved clip.
-function EventSummary({ event }: { event: NonNullable<ClipEntry["event"]> }) {
+function EventSummary({ event, context }: { event: NonNullable<ClipEntry["event"]>; context?: ClipEntry["context"] }) {
   const { label, Icon } = formatEventReason(event.reason ?? "")
   const camera = eventCamera(event.camera)
   const eventMs = parseEventTime(event.timestamp)
@@ -216,6 +216,7 @@ function EventSummary({ event }: { event: NonNullable<ClipEntry["event"]> }) {
         <p className="text-xs font-medium text-slate-200">{label}</p>
         {eventMs !== null && <p className="text-[10px] tabular-nums text-slate-400">{formatClipClock(eventMs)}</p>}
         {camera && <p className="text-[10px] text-slate-400">Triggered: {CAMERA_LABELS[camera]}</p>}
+        {context && <p className="text-[10px] text-slate-400">{context.locked == null ? "Lock unknown" : context.locked ? "Locked" : "Unlocked"}{context.door_open == null ? "" : context.door_open ? " · Door open" : " · Doors closed"}</p>}
         {event.city && <p className="truncate text-[10px] text-slate-500">{event.city}</p>}
       </div>
     </div>

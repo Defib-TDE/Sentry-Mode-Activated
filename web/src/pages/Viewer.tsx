@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { OpenInNewIcon, VideocamIcon } from "@/components/icons"
 import ClipPlayer from "@/components/viewer/ClipPlayer"
 import ClipsPanel from "@/components/viewer/ClipsPanel"
+import ViewerHttp2Banner from "@/components/viewer/ViewerHttp2Notice"
 import ViewerNotice from "@/components/viewer/ViewerNotice"
 import { useArchiving } from "@/hooks/useArchiving"
 import type { ClipSet } from "@/hooks/useClipPlayer"
@@ -217,6 +218,7 @@ export default function Viewer() {
   return (
     <div className="min-h-[320px] flex-1 pb-2 md:pb-3">
       <h1 className="sr-only">Viewer</h1>
+      <ViewerHttp2Banner />
       {selectedClip && clipSets.length > 0 ? (
         <ClipPlayer
           key={selectedClip.path}

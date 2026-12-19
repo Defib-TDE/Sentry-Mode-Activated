@@ -17,11 +17,13 @@
 //!     daemon restart.
 
 mod action_socket;
+mod automations;
 mod clock_sync;
 mod config;
 mod db;
 mod diag_log;
 mod keep_accessory;
+mod key_pause;
 mod lock;
 mod sample;
 mod sample_ble;
@@ -377,6 +379,8 @@ async fn main() -> Result<()> {
     // takes over once the first state response lands.
     wait_for_clock_sync(Duration::from_secs(30)).await;
 
+    wait_for_bluetooth_adapter().await;
+    sentryusb_tesla_ble::manager::note_process_start();
     let conn = db::open_when_footage_ready().await?;
 
     // Background diagnostic logger — one line/min to
@@ -596,14 +600,19 @@ async fn main() -> Result<()> {
                         .await;
                     }
                 }
-                next_tick_at = tokio::time::Instant::now()
-                    + sentryusb_shell::command_followup::sooner(
+                let mut paced = sentryusb_shell::command_followup::sooner(
                         sleep,
                         sentryusb_shell::command_followup::load(std::path::Path::new(
                             sentryusb_shell::command_followup::PATH,
                         )),
                         sentryusb_shell::command_followup::unix_now(),
                     );
+                if let Some(wait) = key_pause::load(std::path::Path::new(key_pause::PATH))
+                    .and_then(|pause| key_pause::remaining(Some(pause), key_pause::unix_now()))
+                {
+                    paced = paced.max(wait);
+                }
+                next_tick_at = tokio::time::Instant::now() + paced;
             }
         }
     }
@@ -644,10 +653,7 @@ async fn confirm_command(
     let matched = match follow.category {
         Category::Climate => match sample_ble::sample_climate_ble(session).await {
             Ok(read) => {
-                let matched = match follow.expect {
-                    command_followup::Expect::Temp(_) => follow.matches_temp(read.driver_temp_setting_c),
-                    _ => follow.matches_flag(read.hvac_on),
-                };
+                let matched = climate_follow_matched(&follow, &read);
                 persist(conn, Sample {
                     ts: sample::now_secs(),
                     source: "state".into(),
@@ -666,49 +672,52 @@ async fn confirm_command(
                 false
             }
         },
-        Category::Sentry => match sample_ble::sample_closures_ble(session).await {
+        Category::Sentry | Category::Closures => match sample_ble::sample_closures_ble(session).await {
             Ok(read) => {
                 if let Some(mode) = read.sentry_mode {
                     *last_sentry_mode = Some(TimedReading::now(mode));
                 }
-                follow.matches_flag(read.sentry_mode.map(|mode| mode.is_on()))
+                note_closures(&read);
+                if follow.category == Category::Sentry {
+                    follow.matches_flag(read.sentry_mode.map(|mode| mode.is_on()))
+                } else {
+                    closures_follow_matched(&follow, &read)
+                }
             }
             Err(e) => {
-                warn!("command follow-up sentry read failed: {e:#}");
+                warn!("command follow-up closures read failed: {e:#}");
                 false
             }
         },
-        Category::Port => match sample_ble::sample_charge_ble(session).await {
+        Category::Port | Category::Charge => match sample_ble::sample_charge_ble(session).await {
             Ok(read) => {
-                let open = read.detail.charge_port_door_open;
-                persist(conn, Sample {
-                    ts: sample::now_secs(),
-                    source: "state".into(),
-                    charge_port_door_open: open,
-                    battery_pct: read.battery_pct,
-                    ..Sample::default()
-                });
-                follow.matches_flag(open)
+                persist_charge_follow(conn, &read);
+                if follow.category == Category::Port {
+                    follow.matches_flag(read.detail.charge_port_door_open)
+                } else {
+                    charge_follow_matched(&follow, &read)
+                }
             }
             Err(e) => {
-                warn!("command follow-up charge port read failed: {e:#}");
+                warn!("command follow-up charge read failed: {e:#}");
                 false
             }
         },
     };
+    let category = follow.category;
     match follow.after_read(matched) {
         Some(next) => { let _ = command_followup::save(path, next); }
         None => command_followup::clear(path),
     }
     if matched {
         let at = Instant::now();
-        match follow.category {
+        match category {
             Category::Climate => schedule.next_climate = at + CLIMATE_INTERVAL,
-            Category::Sentry => schedule.next_closures = at + CLOSURES_INTERVAL,
-            Category::Port => schedule.next_charge = at + CHARGE_INTERVAL,
+            Category::Sentry | Category::Closures => schedule.next_closures = at + CLOSURES_INTERVAL,
+            Category::Port | Category::Charge => schedule.next_charge = at + CHARGE_INTERVAL,
         }
     }
-    info!("command follow-up: {} matched={matched}", follow.category.as_str());
+    info!("command follow-up: {} matched={matched}", category.as_str());
 }
 
 /// Whether the gate may drop to sleep-permitting (Quiet) polling.
@@ -734,6 +743,27 @@ fn should_enter_quiet(
         && !actively_charging
         && !sentry_on
         && !keep_awake_active
+}
+
+/// Give BlueZ a moment after boot before the first scan. A missing adapter
+/// is logged once, not as a warning every minute.
+async fn wait_for_bluetooth_adapter() {
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let mut announced = false;
+    while Instant::now() < deadline {
+        if std::fs::read_dir("/sys/class/bluetooth").ok().and_then(|mut dir| dir.next()).is_some() {
+            if announced {
+                info!("bluetooth adapter is ready");
+            }
+            return;
+        }
+        if !announced {
+            info!("waiting for the bluetooth adapter before the first car session");
+            announced = true;
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    info!("bluetooth adapter was not seen; the first session will keep trying");
 }
 
 /// Whether the sampler should hold the car awake for an archive or nudge.
@@ -858,6 +888,12 @@ async fn tick(
             return (DISABLED_POLL, None);
         }
     };
+
+    if let Some(wait) = key_pause::load(std::path::Path::new(key_pause::PATH))
+        .and_then(|pause| key_pause::remaining(Some(pause), key_pause::unix_now()))
+    {
+        return (wait, Some(cfg));
+    }
 
     // Disabled / unconfigured checks BEFORE the session spawn. The old
     // order ensured the session first, which (a) kept a warm GATT
@@ -1107,6 +1143,7 @@ async fn tick(
                     Err(e) => {
                         connect_failed =
                             sentryusb_tesla_ble::manager::is_connect_failure(&e);
+                        note_sample_error(&e);
                         warn!("sample_body_controller failed: {e:#}");
                         (*last_user_presence, None)
                     }
@@ -1202,6 +1239,7 @@ async fn tick(
                         }
                     }
                     Err(e) => {
+                        note_sample_error(&e);
                         warn!("state drive probe in quiet+present failed: {e:#}");
                     }
                 }
@@ -1268,7 +1306,7 @@ async fn tick(
                                 any_ok = true;
                                 state_ok = true;
                             }
-                            Err(e) => warn!("parked-awake climate refresh failed: {e:#}"),
+                            Err(e) => { note_sample_error(&e); warn!("parked-awake climate refresh failed: {e:#}"); }
                         }
                         match sample_ble::sample_charge_ble(session).await {
                             Ok(c) => {
@@ -1293,7 +1331,7 @@ async fn tick(
                                 any_ok = true;
                                 state_ok = true;
                             }
-                            Err(e) => warn!("parked-awake charge refresh failed: {e:#}"),
+                            Err(e) => { note_sample_error(&e); warn!("parked-awake charge refresh failed: {e:#}"); }
                         }
                         // Closures refresh — gives us a sentry_mode
                         // update so a remotely-enabled sentry session
@@ -1309,9 +1347,10 @@ async fn tick(
                                     *last_sentry_mode = Some(TimedReading::now(sm));
                                 }
                                 note_closures(&c);
+                                automations::note_event_context(&c);
                                 state_ok = true;
                             }
-                            Err(e) => warn!("parked-awake closures refresh failed: {e:#}"),
+                            Err(e) => { note_sample_error(&e); warn!("parked-awake closures refresh failed: {e:#}"); }
                         }
                         // Location not refreshed: Tesla only returns
                         // location_name in `state drive`, which Quiet
@@ -1559,6 +1598,7 @@ async fn tick(
                     if sentryusb_tesla_ble::manager::is_connect_failure(&e) {
                         connect_failed = true;
                     }
+                    note_sample_error(&e);
                     warn!("sample_drive failed: {e:#}");
                     false
                 }
@@ -1587,7 +1627,7 @@ async fn tick(
             .map(|s| s.is_active_charging())
             .unwrap_or(false);
         if !connect_failed
-            && (cfg.keep_accessory.enabled || cfg.away_auto_enabled || charging_now)
+            && (cfg.keep_accessory.enabled || cfg.away_auto_enabled || charging_now || automations::geofence_enabled())
         {
             let due = last_location_poll
                 .map(|t| tick_now.duration_since(t) >= LOCATION_POLL_INTERVAL)
@@ -1614,7 +1654,7 @@ async fn tick(
                             let _ = std::fs::write("/mutable/keep_accessory_gps.json", json);
                         }
                     }
-                    Err(e) => warn!("state-poll: location failed: {e:#}"),
+                    Err(e) => { note_sample_error(&e); warn!("state-poll: location failed: {e:#}"); }
                 }
             }
         }
@@ -1639,6 +1679,7 @@ async fn tick(
                     if sentryusb_tesla_ble::manager::is_connect_failure(&e) {
                         connect_failed = true;
                     }
+                    note_sample_error(&e);
                     warn!("sample_climate failed: {e:#}");
                     false
                 }
@@ -1703,6 +1744,7 @@ async fn tick(
                     if sentryusb_tesla_ble::manager::is_connect_failure(&e) {
                         connect_failed = true;
                     }
+                    note_sample_error(&e);
                     warn!("sample_charge failed: {e:#}");
                     false
                 }
@@ -1730,12 +1772,16 @@ async fn tick(
                         *last_sentry_mode = Some(TimedReading::now(sm));
                     }
                     note_closures(&c);
+                    automations::note_event_context(&c);
+                    let parked = last_shift_state.as_ref().is_some_and(|shift| matches!(shift.value, sample::ShiftState::Park));
+                    automations::apply_sentry(session, parked, c.sentry_mode.map(|mode| mode.is_on()), *last_lat, *last_lon).await;
                     true
                 }
                 Err(e) => {
                     if sentryusb_tesla_ble::manager::is_connect_failure(&e) {
                         connect_failed = true;
                     }
+                    note_sample_error(&e);
                     warn!("sample_closures failed: {e:#}");
                     false
                 }
@@ -1761,6 +1807,7 @@ async fn tick(
                     true
                 }
                 Err(e) => {
+                    note_sample_error(&e);
                     warn!("sample_tires failed: {e:#}");
                     false
                 }
@@ -1873,7 +1920,15 @@ async fn tick(
             let now = Instant::now();
             let due = next_nudge_due_at.map(|t| now >= t).unwrap_or(true);
             if due {
-                let interval = Duration::from_secs(cfg.keep_awake_interval_secs);
+                let sentry_holds = last_sentry_mode.as_ref().is_some_and(|mode| mode.value.is_on());
+                let charge_holds = last_charging_state.as_ref().is_some_and(|state| state.value.is_active_charging());
+                let smart = automations::smart_keep_awake();
+                if smart && (sentry_holds || charge_holds) {
+                    info!("keep-awake: skipped the nudge because Sentry or charging already holds the car");
+                    *next_nudge_due_at = Some(now + Duration::from_secs(cfg.keep_awake_interval_secs.max(60)));
+                } else {
+                let interval_secs = if smart { cfg.keep_awake_interval_secs.clamp(12 * 60, 15 * 60) } else { cfg.keep_awake_interval_secs };
+                let interval = Duration::from_secs(interval_secs);
                 let result = session
                     .send_action(sentryusb_tesla_ble::actions::charge_port_close())
                     .await;
@@ -1881,7 +1936,7 @@ async fn tick(
                     Ok(_) => {
                         info!(
                             "keep-awake: charge-port-close nudge sent (next in {}s)",
-                            cfg.keep_awake_interval_secs
+                            interval_secs
                         );
                         *next_nudge_due_at = Some(now + interval);
                         *nudge_retry_count = 0;
@@ -1942,6 +1997,7 @@ async fn tick(
                             *next_nudge_due_at = Some(now + Duration::from_secs(30));
                         }
                     }
+                }
                 }
             }
         }
@@ -2049,6 +2105,101 @@ fn try_sync_clock(meta: sample::ResponseMeta) {
     }
 }
 
+fn climate_follow_matched(follow: &sentryusb_shell::command_followup::FollowUp, read: &sample::ClimateResult) -> bool {
+    use sentryusb_shell::command_followup::Expect;
+    let d = &read.detail;
+    match &follow.expect {
+        Expect::Temp(_) => follow.matches_temp(read.driver_temp_setting_c),
+        Expect::On | Expect::Off => follow.matches_flag(read.hvac_on),
+        Expect::SeatHeat { seat, level } => seat_level(d, seat, false) == Some(*level),
+        Expect::SeatCool { seat, level } => seat_level(d, seat, true) == Some(*level),
+        Expect::Wheel(on) => d.steering_wheel_heater == Some(*on),
+        Expect::Defrost(on) => d.defrost_max == Some(*on) || d.front_defroster_on == Some(*on),
+        Expect::Keeper(mode) => d.keeper.as_deref() == Some(mode.as_str()),
+        Expect::Overheat(mode) => d.overheat.as_deref() == Some(mode.as_str()),
+        Expect::AutoSeat { seat, on } => match seat.as_str() {
+            "fl" => d.auto_seat_left == Some(*on),
+            "fr" => d.auto_seat_right == Some(*on),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn seat_level(detail: &sample::ClimateDetail, seat: &str, cool: bool) -> Option<i32> {
+    if cool {
+        return match seat {
+            "fl" => detail.seat_cool_left,
+            "fr" => detail.seat_cool_right,
+            _ => None,
+        };
+    }
+    match seat {
+        "fl" => detail.seat_heater_left,
+        "fr" => detail.seat_heater_right,
+        "rl" => detail.seat_heater_rear_left,
+        "rc" => detail.seat_heater_rear_center,
+        "rr" => detail.seat_heater_rear_right,
+        _ => None,
+    }
+}
+
+fn any_window_open(detail: &sample::ClosuresDetail) -> Option<bool> {
+    let flags = [
+        detail.window_driver_front_open,
+        detail.window_passenger_front_open,
+        detail.window_driver_rear_open,
+        detail.window_passenger_rear_open,
+    ];
+    if flags.iter().all(Option::is_none) { return None }
+    Some(flags.contains(&Some(true)))
+}
+
+fn closures_follow_matched(follow: &sentryusb_shell::command_followup::FollowUp, read: &sample::ClosuresResult) -> bool {
+    use sentryusb_shell::command_followup::Expect;
+    match follow.expect {
+        Expect::WindowsOpen | Expect::WindowsClosed => follow.matches_windows(any_window_open(&read.detail)),
+        Expect::FrunkOpen => read.detail.frunk_open == Some(true),
+        Expect::TrunkOpen => read.detail.trunk_open == Some(true),
+        _ => false,
+    }
+}
+
+fn charge_follow_matched(follow: &sentryusb_shell::command_followup::FollowUp, read: &sample::ChargeResult) -> bool {
+    use sentryusb_shell::command_followup::Expect;
+    match follow.expect {
+        Expect::Charging => read.charging_state.map(|state| state.is_active_charging()) == Some(true),
+        Expect::ChargeStopped => read.charging_state.map(|state| state.is_active_charging()) == Some(false),
+        Expect::Limit(_) => follow.matches_number(read.detail.charge_limit_soc),
+        Expect::Amps(_) => follow.matches_number(read.detail.charging_amps_set),
+        _ => false,
+    }
+}
+
+fn persist_charge_follow(conn: &Connection, read: &sample::ChargeResult) {
+    let d = &read.detail;
+    let ts = sample::now_secs();
+    persist(conn, Sample {
+        ts,
+        source: "state".into(),
+        battery_pct: read.battery_pct,
+        charging_state: read.charging_state.map(|state| state.as_db_str().to_string()),
+        charger_power_kw: d.charger_power_kw,
+        charger_actual_current_a: d.charger_actual_current_a,
+        charger_voltage_v: d.charger_voltage_v,
+        charge_rate_mph: d.charge_rate_mph,
+        charge_energy_added_kwh: d.charge_energy_added_kwh,
+        charge_limit_soc: d.charge_limit_soc,
+        battery_range_mi: d.battery_range_mi,
+        charging_amps_set: d.charging_amps_set,
+        charge_current_request_max: d.charge_current_request_max,
+        charge_port_door_open: d.charge_port_door_open,
+        charge_minutes_to_full: d.minutes_to_full_charge,
+        ..Sample::default()
+    });
+    note_charge(ts, read.battery_pct, read.charging_state);
+}
+
 fn note_charge(ts: i64, pct: Option<f64>, state: Option<sample::ChargingState>) {
     let battery_pct = if matches!(state, Some(sample::ChargingState::Complete)) {
         Some(pct.unwrap_or(100.0))
@@ -2094,14 +2245,35 @@ fn note_tires(ts: i64, fl: Option<f64>, fr: Option<f64>, rl: Option<f64>, rr: Op
     });
 }
 
-fn persist(conn: &Connection, sample: Sample) {
+fn persist(conn: &Connection, mut sample: Sample) {
+    // A street name is not kept on new rows. Older rows may still have one;
+    // the status API does not return it.
+    sample.location_name = None;
     let ts = sample.ts;
     let source = sample.source.clone();
     if let Err(e) = db::insert(conn, &sample) {
         error!("failed to insert telemetry sample (ts={ts}): {e}");
     } else {
+        key_pause::clear(std::path::Path::new(key_pause::PATH));
         debug!("inserted telemetry sample (ts={ts}, source={source})");
     }
+}
+
+fn note_sample_error(err: &anyhow::Error) {
+    let text = format!("{err:#}");
+    if !key_pause::is_rejected_text(&text) {
+        return;
+    }
+    let path = std::path::Path::new(key_pause::PATH);
+    let previous = key_pause::load(path).map(|pause| pause.count).unwrap_or(0);
+    let pause = key_pause::next_pause(previous, key_pause::unix_now());
+    if let Err(e) = key_pause::save(path, pause) {
+        warn!("could not record the key rejection ({e})");
+    }
+    info!(
+        "the car rejected this Pi's key; pausing vehicle polls for {}s",
+        key_pause::backoff_secs(pause.count)
+    );
 }
 
 /// Live gate inputs for the BLE card, overwritten each Active tick (not

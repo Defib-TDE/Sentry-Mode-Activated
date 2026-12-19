@@ -224,7 +224,17 @@ pub async fn save_setup_config(
 ) -> (StatusCode, Json<serde_json::Value>) {
     // Archive reachability probes consume ARCHIVE_SERVER; derive it for rsync
     // without overwriting an explicit value.
-    let body = mirror_archive_server(body);
+    let mut body = mirror_archive_server(body);
+    let presented_password = body.get("WEB_PASSWORD").cloned();
+    let same_password = presented_password.as_deref().is_some_and(|password| {
+        !crate::password::is_hash(password) && s.auth.verify_password(password)
+    });
+    if let Some(password) = body.get_mut("WEB_PASSWORD") {
+        if let Some(hashed) = crate::password::hash_password_field(password) {
+            *password = hashed;
+        }
+    }
+    let stored_password = body.get("WEB_PASSWORD").cloned();
 
     let hostname = hostname_to_apply(&body, is_setup_finished());
     let config_path = sentryusb_config::find_config_path();
@@ -246,8 +256,12 @@ pub async fn save_setup_config(
     .unwrap_or_else(|e| Err(anyhow::anyhow!("config write task failed: {e}")));
     match written {
         Ok(()) => {
+            if let (Some(presented), Some(stored)) = (presented_password, stored_password) {
+                s.auth.note_saved_password(&presented, &stored, same_password);
+            }
             // HOME_ASSISTANT_ENABLED applies as soon as it is saved.
             crate::integration::reload_setting(&s.auth);
+            crate::viewer_http2::refresh();
             apply_saved_hostname(hostname).await;
             crate::json_ok()
         }

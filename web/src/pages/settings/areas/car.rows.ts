@@ -18,4 +18,8 @@ export const rows: SearchRow[] = [
   { id: "car-keep-accessory", label: "My Pi is powered from the 12V / cigarette-lighter outlet", group: PI_POWER, keywords: "keep accessory power 12v outlet" },
   { id: "car-keep-accessory-override", label: "Keep Accessory Power", group: PI_POWER, keywords: "force on off manual override" },
   { id: "car-home-location", label: "Home location", group: HOME, keywords: "geofence radius map away mode charging" },
+  { id: "AUTO_SENTRY_SCHEDULE", label: "Auto Sentry by schedule", group: "Automations", keywords: "sentry schedule overnight" },
+  { id: "AUTO_SENTRY_GEOFENCE", label: "Auto Sentry by home or away", group: "Automations", keywords: "sentry geofence home away" },
+  { id: "BLE_KEEP_AWAKE_SMART", label: "Smarter keep-awake", group: "Automations", keywords: "keep awake sentry charging" },
+  { id: "SENTRY_EVENT_CONTEXT", label: "Lock and door on Sentry events", group: "Automations", keywords: "sentry lock door" },
 ]

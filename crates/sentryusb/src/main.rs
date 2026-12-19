@@ -15,6 +15,7 @@ use tower_http::compression::{
 };
 use tracing::info;
 
+mod cam_unmount;
 mod embed;
 mod migrate;
 
@@ -555,8 +556,13 @@ async fn serve_with_common_layers(
         sentryusb_api::router::slow_request_log,
     ));
 
+    // The secure viewer uses its own port. This does not bind 443 and does
+    // not stop Caddy or any other proxy already there.
+    sentryusb_api::viewer_http2::install(app.clone(), port);
+
     let addr = std::net::SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, port));
     info!("SentryUSB server listening on {}", addr);
+    tokio::task::spawn_blocking(cam_unmount::install).await.ok();
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await

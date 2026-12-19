@@ -12,7 +12,8 @@ export const WIZARD_DEFAULTS: SetupFormData = {
   TEMPERATURE_UNIT: "C",
   ARCHIVE_SAVEDCLIPS: "true",
   ARCHIVE_SENTRYCLIPS: "true",
-  ARCHIVE_RECENTCLIPS: "true",
+  // Missing means off, the same way Settings and the archive loop read it.
+  ARCHIVE_RECENTCLIPS: "false",
   ARCHIVE_RECENTCLIPS_DRIVING_ONLY: "false",
   ARCHIVE_TRACKMODECLIPS: "true",
   DRIVE_MAP_ENABLED: "true",

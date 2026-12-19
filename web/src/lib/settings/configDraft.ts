@@ -70,6 +70,14 @@ let queue: Promise<unknown> = Promise.resolve()
 // A reload that is waiting its turn; a second request joins it.
 let waitingLoad: Promise<boolean> | null = null
 
+let holdPreview = false
+
+/** Fills the settings store for a local preview. It does not write the Pi. */
+export function seedDraft(data: SetupFormData) {
+  holdPreview = true
+  set({ status: "ready", loadError: null, original: { ...data }, draft: { ...data }, prefs: {}, error: null })
+}
+
 function set(patch: Partial<ConfigDraftState>) {
   state = { ...state, ...patch }
   for (const listener of listeners) listener()
@@ -275,6 +283,7 @@ async function readSettings(): Promise<{ config: SetupFormData; prefs: Record<st
 }
 
 function load(): Promise<boolean> {
+  if (holdPreview) return Promise.resolve(true)
   if (waitingLoad) return waitingLoad
   if (state.status === "idle" || state.status === "error") set({ status: "loading", loadError: null })
   const run = enqueue(async () => {
@@ -471,7 +480,7 @@ function subscribe(listener: () => void): () => void {
   const wasEmpty = listeners.size === 0
   listeners.add(listener)
   // Read again whenever Settings is opened, so edits made elsewhere show.
-  if (wasEmpty) void load()
+  if (wasEmpty && !holdPreview) void load()
   return () => { listeners.delete(listener) }
 }
 

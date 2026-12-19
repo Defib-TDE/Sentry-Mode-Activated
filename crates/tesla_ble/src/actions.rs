@@ -248,16 +248,45 @@ fn parse_climate_celsius(raw: &str) -> Result<f32> {
 /// wakes it first (see `PersistentSession::send_action_waking`). Keep-awake
 /// verbs are excluded because their callers already sequence `wake`.
 pub fn wakes_car_first(verb: &str) -> bool {
-    matches!(verb, "charge-start" | "charge-stop" | "climate-on" | "climate-off")
-        || verb.starts_with("set-charging-amps:")
+    matches!(
+        verb,
+        "charge-start"
+            | "charge-stop"
+            | "climate-on"
+            | "climate-off"
+            | "wheel-heat-on"
+            | "wheel-heat-off"
+            | "defrost-max-on"
+            | "defrost-max-off"
+            | "windows-vent"
+            | "windows-close"
+            | "frunk-open"
+            | "trunk-open"
+            | "flash-lights"
+            | "honk"
+            | "media-play"
+            | "media-next"
+            | "media-prev"
+    ) || verb.starts_with("set-charging-amps:")
         || verb.starts_with("set-charge-limit:")
         || verb.starts_with("climate-set-temp:")
+        || verb.starts_with("seat-heat:")
+        || verb.starts_with("seat-cool:")
+        || verb.starts_with("climate-keeper:")
+        || verb.starts_with("cabin-overheat:")
+        || verb.starts_with("auto-seat:")
 }
 
 /// Translate the CLI/IPC wire verb into a typed action. Parameterized
 /// values use a single colon-delimited argument so the daemon's one-line
 /// socket protocol remains unchanged.
 pub fn parse_verb(verb: &str) -> Result<ActionPayload> {
+    if matches!(verb, "lock" | "unlock" | "auto-lock" | "remote-start" | "remote-drive") {
+        bail!("that command is not available");
+    }
+    if let Some(payload) = crate::more_actions::parse_more(verb)? {
+        return Ok(payload);
+    }
     match verb {
         "wake" => Ok(wake_vehicle()),
         "sentry-on" => Ok(set_sentry_mode(true)),

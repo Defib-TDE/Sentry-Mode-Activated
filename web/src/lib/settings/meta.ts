@@ -105,8 +105,8 @@ export const SETTINGS_META: Record<string, SettingMeta> = {
   // The archive loop and the temperature monitor read these from the saved
   // config where they use them (refresh_saved_settings), and the Pi sets the
   // CPU governor and dirty_background_bytes when they are saved.
-  ARCHIVE_RECENTCLIPS: live("footage", "Recent clips", { values: ON_OFF }),
-  ARCHIVE_RECENTCLIPS_DRIVING_ONLY: live("footage", "Only Recent Clips from driving", { values: ON_OFF }),
+  ARCHIVE_RECENTCLIPS: live("footage", "Dashcam buffer (last ~hour)", { values: ON_OFF }),
+  ARCHIVE_RECENTCLIPS_DRIVING_ONLY: live("footage", "Driving only", { values: ON_OFF }),
   ARCHIVE_SAVEDCLIPS: live("footage", "Saved clips", { values: ON_OFF }),
   ARCHIVE_SENTRYCLIPS: live("footage", "Sentry clips", { values: ON_OFF }),
   ARCHIVE_TRACKMODECLIPS: live("footage", "Track Mode clips", { values: ON_OFF }),
@@ -137,6 +137,12 @@ export const SETTINGS_META: Record<string, SettingMeta> = {
   keep_awake_webui_mode: pref("car", "While using this web app"),
   // The Pi's own switch (POST /api/system/ble-enabled) writes it.
   BLE_ENABLED: live("car", "Bluetooth car data", { values: { yes: "On", no: "Off", true: "On", false: "Off" } }),
+  AUTO_SENTRY_SCHEDULE: live("car", "Auto Sentry by schedule", { values: ON_OFF }),
+  AUTO_SENTRY_ON_AT: live("car", "Sentry on at"),
+  AUTO_SENTRY_OFF_AT: live("car", "Sentry off at"),
+  AUTO_SENTRY_GEOFENCE: live("car", "Auto Sentry by home or away", { values: ON_OFF }),
+  BLE_KEEP_AWAKE_SMART: live("car", "Smarter keep-awake", { values: ON_OFF }),
+  SENTRY_EVENT_CONTEXT: live("car", "Lock and door on Sentry events", { values: ON_OFF }),
 
   // ── Network & Remote Access ──
   // The Pi takes the new name when it is saved (apply_saved_hostname).
@@ -186,6 +192,7 @@ export const SETTINGS_META: Record<string, SettingMeta> = {
 
   // ── System & Maintenance ──
   ENERGY_PAGE_ENABLED: live("system", "Energy page", { values: ON_OFF }),
+  VIEWER_HTTP2: live("system", "Secure multi-camera viewer", { values: ON_OFF }),
   USB_WATCHDOG_ENABLED: live("system", "USB watchdog", { values: ON_OFF }),
   CLEAN_SHUTDOWN_ENABLED: live("system", "Clean shutdown", { values: ON_OFF }),
   SAVETIME_ENABLED: live("system", "Save the clock", { values: ON_OFF }),

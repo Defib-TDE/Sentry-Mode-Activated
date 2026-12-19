@@ -43,6 +43,8 @@ static LATEST_CHARGE_CACHE: crate::ttl_cache::StaleWhileRevalidate<(), ChargeSna
 
 /// Vehicle-changing controls reject samples older than two normal polls.
 const CHARGING_CONTROL_FRESH_SECS: i64 = 120;
+/// A closed or open port does not expire with the 2-minute control window.
+const PORT_REMEMBER_SECS: i64 = 30 * 60;
 
 /// The charge limit only changes on command, so the last reported value is
 /// shown (and adjustable) for this long after it was sampled.
@@ -859,7 +861,9 @@ impl CurrentCharge {
             },
             charging_amps: l.charging_amps_set.filter(|_| controls_fresh),
             max_charging_amps: l.charge_current_request_max.filter(|_| controls_fresh),
-            charge_port_open: l.charge_port_door_open.filter(|_| controls_fresh),
+            charge_port_open: l.charge_port_door_open.filter(|_| {
+                now.saturating_sub(l.port_ts.unwrap_or(l.ts)) <= PORT_REMEMBER_SECS
+            }),
             controls_available,
             controls_valid_until_ts: controls_available
                 .then_some(l.ts + CHARGING_CONTROL_FRESH_SECS),
@@ -884,6 +888,8 @@ struct LatestCharge {
     charging_amps_set: Option<i64>,
     charge_current_request_max: Option<i64>,
     charge_port_door_open: Option<bool>,
+    /// Sample time of the port reading, when it came from an older row.
+    port_ts: Option<i64>,
 }
 
 impl LatestCharge {
@@ -920,6 +926,18 @@ fn query_known_limit(conn: &rusqlite::Connection, now: i64) -> rusqlite::Result<
     .optional()
 }
 
+fn query_latest_port(conn: &rusqlite::Connection) -> rusqlite::Result<Option<(bool, i64)>> {
+    use rusqlite::OptionalExtension;
+    conn.query_row(
+        "SELECT charge_port_door_open, ts FROM telemetry_samples \
+         WHERE charge_port_door_open IS NOT NULL \
+         ORDER BY ts DESC LIMIT 1",
+        [],
+        |r| Ok((r.get::<_, i64>(0)? != 0, r.get(1)?)),
+    )
+    .optional()
+}
+
 fn query_latest_charge(conn: &rusqlite::Connection) -> rusqlite::Result<Option<LatestCharge>> {
     use rusqlite::OptionalExtension;
     conn.query_row(
@@ -951,10 +969,22 @@ fn query_latest_charge(conn: &rusqlite::Connection) -> rusqlite::Result<Option<L
                 charging_amps_set: r.get(11)?,
                 charge_current_request_max: r.get(12)?,
                 charge_port_door_open: r.get::<_, Option<i64>>(13)?.map(|v| v != 0),
+                port_ts: None,
             })
         },
     )
     .optional()
+    .map(|row| {
+        row.map(|mut latest| {
+            if let Ok(Some((open, ts))) = query_latest_port(conn) {
+                if latest.charge_port_door_open.is_none() || latest.port_ts.is_none() {
+                    latest.charge_port_door_open = Some(open);
+                    latest.port_ts = Some(ts);
+                }
+            }
+            latest
+        })
+    })
 }
 
 /// GET /api/charging/current. Persisted Tesla phase is authoritative because
@@ -1120,11 +1150,15 @@ pub async fn charging_action(
     {
         Ok(_) => {
             LATEST_CHARGE_CACHE.clear();
-            let _ = sentryusb_shell::run(
-                "systemctl",
-                &["kill", "-s", "SIGUSR1", "sentryusb-telemetry"],
-            )
-            .await;
+            let command = match req.action.as_str() {
+                "start" => "charge_start",
+                "stop" => "charge_stop",
+                "setAmps" => "set_charging_amps",
+                "setLimit" => "set_charge_limit",
+                _ => "",
+            };
+            let value = req.value.map(|n| n as f64);
+            crate::ble::arm_confirmation_detail(command, None, value, None).await;
             (StatusCode::OK, Json(serde_json::json!({ "ok": true })))
         }
         Err(e) => crate::json_error(
@@ -1586,6 +1620,17 @@ mod tests {
         assert_eq!(value["limitAdjustable"], false);
     }
 
+    #[test]
+    fn a_known_closed_port_outlives_the_two_minute_control_window() {
+        let now = 10_000_000;
+        let mut recent = parked_latest(now - 200, None);
+        recent.port_ts = Some(now - 200);
+        assert_eq!(CurrentCharge::from_latest(Some(recent), now).charge_port_open, Some(false));
+        let mut old = parked_latest(now - 40 * 60, None);
+        old.port_ts = Some(now - 40 * 60);
+        assert_eq!(CurrentCharge::from_latest(Some(old), now).charge_port_open, None);
+    }
+
     /// A parked, port-closed row with the given limit; nothing is charging.
     fn parked_latest(ts: i64, limit_soc: Option<i64>) -> LatestCharge {
         LatestCharge {
@@ -1603,6 +1648,7 @@ mod tests {
             charging_amps_set: Some(32),
             charge_current_request_max: Some(48),
             charge_port_door_open: Some(false),
+            port_ts: None,
         }
     }
 
@@ -1690,6 +1736,7 @@ mod tests {
             charging_amps_set: Some(32),
             charge_current_request_max: Some(48),
             charge_port_door_open: Some(true),
+            port_ts: None,
         };
 
         let value = serde_json::to_value(CurrentCharge::from_latest(Some(latest), 1_060)).unwrap();
@@ -1722,6 +1769,7 @@ mod tests {
             charging_amps_set: Some(250),
             charge_current_request_max: Some(250),
             charge_port_door_open: Some(true),
+            port_ts: None,
         };
 
         let value = serde_json::to_value(CurrentCharge::from_latest(Some(latest), 1_060)).unwrap();
@@ -1745,6 +1793,7 @@ mod tests {
             charging_amps_set: Some(32),
             charge_current_request_max: Some(48),
             charge_port_door_open: Some(true),
+            port_ts: None,
         };
 
         let open_port = serde_json::to_value(CurrentCharge::from_latest(

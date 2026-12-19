@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import { AutomationRows } from "@/components/settings/areas/car/AutomationRows"
 import { BluetoothRows } from "@/components/settings/areas/car/BluetoothRows"
 import { HomeLocationRow } from "@/components/settings/areas/car/HomeLocationRow"
 import { KeepAwakeRows, WebAppKeepAwakeRow } from "@/components/settings/areas/car/KeepAwakeRows"
@@ -29,24 +30,6 @@ function PollCarNow({ telemetry }: { telemetry: boolean | null }) {
   )
 }
 
-function KeyRole() {
-  const [role, setRole] = useState<string | null>(null)
-  useEffect(() => {
-    fetch("/api/system/ble-key-role")
-      .then((res) => res.ok ? res.json() : null)
-      .then((data: { role?: string | null } | null) => setRole(data?.role ?? ""))
-      .catch(() => setRole(""))
-  }, [])
-  if (role == null) return null
-  const label = role === "owner" ? "Owner" : role === "driver" ? "Driver" : "Not recorded"
-  return (
-    <p className="px-4 pb-3 text-sm text-slate-400">
-      Paired key role: <span className="font-medium text-slate-200">{label}</span>
-      {role === "" && ". This install does not re-pair to look it up. The role is saved the next time the key is paired."}
-    </p>
-  )
-}
-
 export default function CarArea() {
   const [telemetry, setTelemetry] = useState<boolean | null>(null)
   const onTelemetryChange = useCallback((enabled: boolean | null) => setTelemetry(enabled), [])
@@ -58,7 +41,6 @@ export default function CarArea() {
       <PollCarNow telemetry={telemetry} />
       <SettingsGroup title="Bluetooth">
         <BluetoothRows onTelemetryChange={onTelemetryChange} />
-        <KeyRole />
       </SettingsGroup>
       <SettingsGroup title="Keep the car awake">
         <KeepAwakeRows />
@@ -67,6 +49,9 @@ export default function CarArea() {
       <SettingsGroup title="Pi power">
         <PiPowerRows state={keepAccessory.state} loadError={keepAccessory.loadError}
           onSaved={(enabled) => setState((current) => (current ? { ...current, enabled } : current))} />
+      </SettingsGroup>
+      <SettingsGroup title="Automations">
+        <AutomationRows />
       </SettingsGroup>
       <SettingsGroup title="Home">
         <HomeLocationRow state={keepAccessory.state}
