@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { useUnits } from "@/lib/units"
 import {
-  CONFIRM_LIMIT_MS, climateConfirmed, pendingLabel, portConfirmed, sentryConfirmed, tempConfirmed,
+  CONFIRM_LIMIT_MS, STATELESS_SENT_MS, chargingConfirmed, climateConfirmed, flagConfirmed, modeConfirmed, numberConfirmed, pendingLabel, portConfirmed, sentryConfirmed, tempConfirmed,
   type WatchKind,
 } from "@/lib/commandConfirm"
 import { ClimateSheet } from "@/components/dashboard/ClimateSheet"
@@ -40,6 +40,10 @@ export function CarControls({
   setpointC,
   climate,
   shiftState,
+  windowOpen,
+  frunkOpen,
+  trunkOpen,
+  charging,
   startEditing,
   startSheet,
 }: {
@@ -49,6 +53,10 @@ export function CarControls({
   setpointC: number | null
   climate?: ClimateLive | null
   shiftState?: string | null
+  windowOpen?: boolean | null
+  frunkOpen?: boolean | null
+  trunkOpen?: boolean | null
+  charging?: boolean | null
   startEditing?: boolean
   startSheet?: Sheet
 }) {
@@ -59,7 +67,7 @@ export function CarControls({
   const [note, setNote] = useState<string | null>(null)
   const initial = setpointC != null && Number.isFinite(setpointC) ? clampC(setpointC) : 21
   const [cabinC, setCabinC] = useState(initial)
-  const [pending, setPending] = useState<{ kind: WatchKind; expectOn: boolean; setpointC?: number; started: number; text: string } | null>(null)
+  const [pending, setPending] = useState<{ kind: WatchKind; expectOn: boolean; setpointC?: number; expectText?: string; seat?: string; started: number; text: string } | null>(null)
   const [layout, setLayout] = useState<string[]>(QUICK_DEFAULT)
   const [editing, setEditing] = useState(startEditing ?? false)
   const [dragId, setDragId] = useState<string | null>(null)
@@ -83,22 +91,47 @@ export function CarControls({
     }).catch(() => {})
   }
 
-  function beginWatch(kind: WatchKind, expectOn: boolean, watchedC?: number) {
+  function beginWatch(kind: WatchKind, expectOn: boolean, watchedC?: number, expectText?: string, seat?: string) {
     const started = Date.now()
     const text = pendingLabel(kind, expectOn)
-    setPending({ kind, expectOn, setpointC: watchedC, started, text })
+    setPending({ kind, expectOn, setpointC: watchedC, expectText, seat, started, text })
     setPhase("sent")
     setNote(`${text} This confirms in a few seconds.`)
     window.dispatchEvent(new CustomEvent("sentryusb-command"))
   }
 
+  const seatLevel = pending?.seat
+    ? (pending.kind === "cool" ? climate?.cool?.[pending.seat as "fl" | "fr"] : climate?.seats?.[pending.seat as "fl" | "fr" | "rl" | "rc" | "rr"])
+    : undefined
   const matched = pending != null && (pending.kind === "climate"
     ? climateConfirmed(hvacOn, pending.expectOn)
     : pending.kind === "sentry"
       ? sentryConfirmed(sentryMode, pending.expectOn)
       : pending.kind === "port"
         ? portConfirmed(portOpen, pending.expectOn)
-        : tempConfirmed(setpointC, pending.setpointC ?? Number.NaN))
+        : pending.kind === "temp"
+          ? tempConfirmed(setpointC, pending.setpointC ?? Number.NaN)
+          : pending.kind === "windows"
+            ? flagConfirmed(windowOpen, pending.expectOn)
+            : pending.kind === "frunk"
+              ? flagConfirmed(frunkOpen, true)
+              : pending.kind === "trunk"
+                ? flagConfirmed(trunkOpen, true)
+                : pending.kind === "charge"
+                  ? chargingConfirmed(charging, pending.expectOn)
+                  : pending.kind === "seat" || pending.kind === "cool"
+                    ? numberConfirmed(seatLevel, pending.setpointC ?? Number.NaN)
+                    : pending.kind === "wheel"
+                      ? flagConfirmed(climate?.wheel, pending.expectOn)
+                      : pending.kind === "defrost"
+                        ? flagConfirmed(climate?.max_defrost ?? climate?.front_defrost, pending.expectOn)
+                        : pending.kind === "keeper"
+                          ? modeConfirmed(climate?.keeper, pending.expectText ?? "")
+                          : pending.kind === "overheat"
+                            ? modeConfirmed(climate?.overheat, pending.expectText ?? "")
+                            : pending.kind === "auto"
+                              ? flagConfirmed(pending.seat === "fr" ? climate?.auto_seat?.fr : climate?.auto_seat?.fl, pending.expectOn)
+                              : false)
   if (pending && matched) {
     setPending(null)
     setPhase("ask")
@@ -110,7 +143,7 @@ export function CarControls({
     const timer = window.setTimeout(() => {
       setPending(null)
       setPhase("failed")
-      setNote("The car has not confirmed that yet.")
+      setNote("Not confirmed. The car did not show that change. You can try again.")
     }, Math.max(0, left))
     return () => window.clearTimeout(timer)
   }, [pending, matched])
@@ -151,8 +184,12 @@ export function CarControls({
       if (watch) watch()
       else {
         setPhase("sent")
-        setNote("Sent. This confirms in a few seconds.")
+        setNote("Sent.")
         window.dispatchEvent(new CustomEvent("sentryusb-command"))
+        window.setTimeout(() => {
+          setPhase((current) => current === "sent" ? "ask" : current)
+          setNote((current) => current === "Sent." ? null : current)
+        }, STATELESS_SENT_MS)
       }
     } catch (error) {
       setPhase("failed")
@@ -289,12 +326,13 @@ export function CarControls({
                   onCabin={(celsius) => setCabinC(clampC(celsius))}
                   onTurnOn={() => void turnClimateOn()}
                   onTurnOff={() => void send("climate_off")}
-                  onSeat={(seat, level) => void sendNamed("seat_heat", level, seat)}
-                  onCool={(seat, level) => void sendNamed("seat_cool", level, seat)}
-                  onWheel={(on) => void sendNamed("wheel_heat", on ? 1 : 0)}
-                  onDefrost={(on) => void sendNamed("defrost_max", on ? 1 : 0)}
-                  onKeeper={(mode) => void sendNamed("climate_keeper", undefined, mode)}
-                  onOverheat={(mode) => void sendNamed("cabin_overheat", undefined, mode)}
+                  onSeat={(seat, level) => void sendNamed("seat_heat", level, seat, () => beginWatch("seat", true, level, undefined, seat))}
+                  onCool={(seat, level) => void sendNamed("seat_cool", level, seat, () => beginWatch("cool", true, level, undefined, seat))}
+                  onWheel={(on) => void sendNamed("wheel_heat", on ? 1 : 0, undefined, () => beginWatch("wheel", on))}
+                  onDefrost={(on) => void sendNamed("defrost_max", on ? 1 : 0, undefined, () => beginWatch("defrost", on))}
+                  onKeeper={(mode) => void sendNamed("climate_keeper", undefined, mode, () => beginWatch("keeper", true, undefined, mode))}
+                  onOverheat={(mode) => void sendNamed("cabin_overheat", undefined, mode, () => beginWatch("overheat", true, undefined, mode))}
+                  onAutoSeat={(seat, on) => void sendNamed("auto_seat", on ? 1 : 0, seat, () => beginWatch("auto", on, undefined, undefined, seat))}
                 />
               </>
             )}
@@ -328,9 +366,9 @@ export function CarControls({
                 onConfirm={() => void send(portOpen ? "charge_port_close" : "charge_port_open")}
               />
             )}
-            {sheet === "windows" && <ParkConfirm parked={parked} title="Vent the windows?" detail="The windows vent, or close if you choose close. The car must be in Park." confirm="Vent" phase={phase} note={note} onCancel={() => setSheet(null)} onConfirm={() => void sendNamed("windows_vent")} extra={<button type="button" disabled={!parked || phase === "sending"} className="mt-2 min-h-11 w-full rounded-full bg-white/10 text-sm text-slate-100 disabled:opacity-40" onClick={() => void sendNamed("windows_close")}>Close windows</button>} />}
-            {sheet === "frunk" && <ParkConfirm parked={parked} title="Open the frunk?" detail="The front trunk will open. The car must be in Park." confirm="Open frunk" phase={phase} note={note} onCancel={() => setSheet(null)} onConfirm={() => void sendNamed("frunk_open")} />}
-            {sheet === "trunk" && <ParkConfirm parked={parked} title="Open the trunk?" detail="The rear trunk will open. The car must be in Park." confirm="Open trunk" phase={phase} note={note} onCancel={() => setSheet(null)} onConfirm={() => void sendNamed("trunk_open")} />}
+            {sheet === "windows" && <ParkConfirm parked={parked} title="Vent the windows?" detail="The windows vent, or close if you choose close. The car must be in Park." confirm="Vent" phase={phase} note={note} onCancel={() => setSheet(null)} onConfirm={() => void sendNamed("windows_vent", undefined, undefined, () => beginWatch("windows", true))} extra={<button type="button" disabled={!parked || phase === "sending"} className="mt-2 min-h-11 w-full rounded-full bg-white/10 text-sm text-slate-100 disabled:opacity-40" onClick={() => void sendNamed("windows_close", undefined, undefined, () => beginWatch("windows", false))}>Close windows</button>} />}
+            {sheet === "frunk" && <ParkConfirm parked={parked} title="Open the frunk?" detail="The front trunk will open. The car must be in Park." confirm="Open frunk" phase={phase} note={note} onCancel={() => setSheet(null)} onConfirm={() => void sendNamed("frunk_open", undefined, undefined, () => beginWatch("frunk", true))} />}
+            {sheet === "trunk" && <ParkConfirm parked={parked} title="Open the trunk?" detail="The rear trunk will open. The car must be in Park." confirm="Open trunk" phase={phase} note={note} onCancel={() => setSheet(null)} onConfirm={() => void sendNamed("trunk_open", undefined, undefined, () => beginWatch("trunk", true))} />}
             {sheet === "flash" && <Confirm title="Flash the lights?" detail="The lights flash so you can find the car. This may wake it." confirm="Flash" phase={phase} note={note} onCancel={() => setSheet(null)} onConfirm={() => void sendNamed("flash_lights")} />}
             {sheet === "honk" && <Confirm title="Honk the horn?" detail="The horn sounds. This may wake the car." confirm="Honk" phase={phase} note={note} onCancel={() => setSheet(null)} onConfirm={() => void sendNamed("honk")} />}
             {sheet === "wake" && <Confirm title="Wake the car?" detail="This asks the car to wake. It does not start driving." confirm="Wake" phase={phase} note={note} onCancel={() => setSheet(null)} onConfirm={() => void sendNamed("wake")} />}
@@ -339,8 +377,8 @@ export function CarControls({
                 <h3 id="car-confirm-title" className="text-xl font-semibold text-slate-50">Charging</h3>
                 <p className="mt-1 text-sm text-slate-400">Start or stop charging. The charge port is its own control.</p>
                 <div className="mt-4 flex gap-2">
-                  <button type="button" className="min-h-11 flex-1 rounded-full text-sm font-semibold text-white" style={{ background: "var(--color-accent)" }} onClick={() => void sendNamed("charge_start")}>Start</button>
-                  <button type="button" className="min-h-11 flex-1 rounded-full bg-white/10 text-sm text-slate-100" onClick={() => void sendNamed("charge_stop")}>Stop</button>
+                  <button type="button" className="min-h-11 flex-1 rounded-full text-sm font-semibold text-white" style={{ background: "var(--color-accent)" }} onClick={() => void sendNamed("charge_start", undefined, undefined, () => beginWatch("charge", true))}>Start</button>
+                  <button type="button" className="min-h-11 flex-1 rounded-full bg-white/10 text-sm text-slate-100" onClick={() => void sendNamed("charge_stop", undefined, undefined, () => beginWatch("charge", false))}>Stop</button>
                 </div>
                 {note && <p className="mt-3 text-sm text-slate-300">{note}</p>}
               </div>

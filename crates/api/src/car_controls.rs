@@ -118,16 +118,16 @@ pub async fn car_command(
                 }
             }
             let record = cmd.command.clone();
-            ble_owned(state, verb, record).await
+            ble_owned(state, verb, record, cmd.value, cmd.target.clone()).await
         }
     }
 }
 
 async fn ble(state: AppState, verb: &'static str, record: &'static str) -> (StatusCode, Json<serde_json::Value>) {
-    ble_owned(state, verb.to_string(), record.to_string()).await
+    ble_owned(state, verb.to_string(), record.to_string(), None, None).await
 }
 
-async fn ble_owned(state: AppState, verb: String, record: String) -> (StatusCode, Json<serde_json::Value>) {
+async fn ble_owned(state: AppState, verb: String, record: String, value: Option<f64>, target: Option<String>) -> (StatusCode, Json<serde_json::Value>) {
     let now = chrono::Utc::now().timestamp();
     let store = state.drives.store.clone();
     let healthy = tokio::task::spawn_blocking(move || {
@@ -146,7 +146,7 @@ async fn ble_owned(state: AppState, verb: String, record: String) -> (StatusCode
         Ok(_) => {
             crate::ble::invalidate_latest_sample();
             crate::ble::note_command_ok(&record);
-            crate::ble::arm_confirmation(&record, None).await;
+            crate::ble::arm_confirmation_detail(&record, None, value, target.as_deref()).await;
             (StatusCode::OK, Json(serde_json::json!({ "ok": true, "state": "sent" })))
         }
         Err(e) => crate::json_error(StatusCode::BAD_GATEWAY, &format!("The car did not accept the command: {e:#}")),

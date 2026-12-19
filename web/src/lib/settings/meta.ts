@@ -137,6 +137,12 @@ export const SETTINGS_META: Record<string, SettingMeta> = {
   keep_awake_webui_mode: pref("car", "While using this web app"),
   // The Pi's own switch (POST /api/system/ble-enabled) writes it.
   BLE_ENABLED: live("car", "Bluetooth car data", { values: { yes: "On", no: "Off", true: "On", false: "Off" } }),
+  AUTO_SENTRY_SCHEDULE: live("car", "Auto Sentry by schedule", { values: ON_OFF }),
+  AUTO_SENTRY_ON_AT: live("car", "Sentry on at"),
+  AUTO_SENTRY_OFF_AT: live("car", "Sentry off at"),
+  AUTO_SENTRY_GEOFENCE: live("car", "Auto Sentry by home or away", { values: ON_OFF }),
+  BLE_KEEP_AWAKE_SMART: live("car", "Smarter keep-awake", { values: ON_OFF }),
+  SENTRY_EVENT_CONTEXT: live("car", "Lock and door on Sentry events", { values: ON_OFF }),
 
   // ── Network & Remote Access ──
   // The Pi takes the new name when it is saved (apply_saved_hostname).

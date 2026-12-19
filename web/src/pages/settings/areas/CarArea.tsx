@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import { AutomationRows } from "@/components/settings/areas/car/AutomationRows"
 import { BluetoothRows } from "@/components/settings/areas/car/BluetoothRows"
 import { HomeLocationRow } from "@/components/settings/areas/car/HomeLocationRow"
 import { KeepAwakeRows, WebAppKeepAwakeRow } from "@/components/settings/areas/car/KeepAwakeRows"
@@ -48,6 +49,9 @@ export default function CarArea() {
       <SettingsGroup title="Pi power">
         <PiPowerRows state={keepAccessory.state} loadError={keepAccessory.loadError}
           onSaved={(enabled) => setState((current) => (current ? { ...current, enabled } : current))} />
+      </SettingsGroup>
+      <SettingsGroup title="Automations">
+        <AutomationRows />
       </SettingsGroup>
       <SettingsGroup title="Home">
         <HomeLocationRow state={keepAccessory.state}

@@ -5,7 +5,7 @@ import { SEAT_LABEL, type ClimateLive, type SeatId } from "@/lib/climateLive"
 const SEATS: SeatId[] = ["fl", "fr", "rl", "rc", "rr"]
 
 export function ClimateSheet({
-  live, shown, unit, unitsLoaded, tempF, cabinC, hvacOn, phase, note, onStep, onCabin, onTurnOn, onTurnOff, onSeat, onCool, onWheel, onDefrost, onKeeper, onOverheat,
+  live, shown, unit, unitsLoaded, tempF, cabinC, hvacOn, phase, note, onStep, onCabin, onTurnOn, onTurnOff, onSeat, onCool, onWheel, onDefrost, onKeeper, onOverheat, onAutoSeat,
 }: {
   live: ClimateLive | null
   shown: number | null
@@ -26,6 +26,7 @@ export function ClimateSheet({
   onDefrost: (on: boolean) => void
   onKeeper: (mode: string) => void
   onOverheat: (mode: string) => void
+  onAutoSeat?: (seat: "fl" | "fr", on: boolean) => void
 }) {
   const seats = live?.seats ?? {}
   const cool = live?.cool ?? {}
@@ -43,8 +44,8 @@ export function ClimateSheet({
         </div>
         <ClimateFavorites tempF={tempF} unitsLoaded={unitsLoaded} cabinC={cabinC} onPick={onCabin} />
         <div className="mt-3 flex gap-2">
-          <button type="button" className="min-h-11 flex-1 rounded-full text-sm font-semibold text-white disabled:opacity-60" style={{ background: "var(--color-accent)" }} disabled={phase === "sending" || phase === "sent"} onClick={onTurnOn}>Turn on</button>
-          <button type="button" className="min-h-11 flex-1 rounded-full bg-white/10 text-sm font-semibold text-slate-100 disabled:opacity-60" disabled={phase === "sending" || phase === "sent"} onClick={onTurnOff}>Turn off</button>
+          <button type="button" className="min-h-11 flex-1 rounded-full text-sm font-semibold text-white disabled:opacity-60" style={{ background: "var(--color-accent)" }} disabled={phase === "sending"} onClick={onTurnOn}>Turn on</button>
+          <button type="button" className="min-h-11 flex-1 rounded-full bg-white/10 text-sm font-semibold text-slate-100 disabled:opacity-60" disabled={phase === "sending"} onClick={onTurnOff}>Turn off</button>
         </div>
       </Card>
 
@@ -65,6 +66,12 @@ export function ClimateSheet({
             )}
           </div>
           <p className="mt-2 text-center text-xs text-slate-500">Tap a seat to step the heat. Front seats can cool.</p>
+          {onAutoSeat && (live?.auto_seat?.fl != null || live?.auto_seat?.fr != null) && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {live?.auto_seat?.fl != null && <Toggle label="Auto driver seat" on={live.auto_seat.fl} onClick={() => onAutoSeat("fl", !live.auto_seat?.fl)} />}
+              {live?.auto_seat?.fr != null && <Toggle label="Auto passenger seat" on={live.auto_seat.fr} onClick={() => onAutoSeat("fr", !live.auto_seat?.fr)} />}
+            </div>
+          )}
         </Card>
       )}
 

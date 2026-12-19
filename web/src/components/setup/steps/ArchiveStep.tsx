@@ -507,7 +507,7 @@ export function ArchiveStep({ data, onChange }: StepProps) {
           {[
             { field: "ARCHIVE_SAVEDCLIPS", label: "Saved clips", detail: "Clips you saved with the dashcam button, the horn, or voice.", def: "true" },
             { field: "ARCHIVE_SENTRYCLIPS", label: "Sentry clips", detail: "Recorded by Sentry Mode when something triggers it while parked.", def: "true" },
-            { field: "ARCHIVE_RECENTCLIPS", label: "Dashcam buffer (last ~hour)", detail: "Everything the car records while awake, overwritten after about an hour.", def: "true" },
+            { field: "ARCHIVE_RECENTCLIPS", label: "Dashcam buffer (last ~hour)", detail: "Everything the car records while awake, overwritten after about an hour.", def: "false" },
             { field: "ARCHIVE_TRACKMODECLIPS", label: "Track Mode clips", detail: "Only Performance cars with Track Mode record these.", def: "true" },
           ].map(({ field, label, detail, def }) => (
             <div key={field}>
@@ -524,12 +524,12 @@ export function ArchiveStep({ data, onChange }: StepProps) {
               {field === "ARCHIVE_RECENTCLIPS" && (
                 <div className="mb-2 ml-6 space-y-1">
                   <div className="flex gap-2">
-                    <button type="button" aria-pressed={(data.ARCHIVE_RECENTCLIPS ?? "true") === "true" && data.ARCHIVE_RECENTCLIPS_DRIVING_ONLY !== "true"} disabled={(data.ARCHIVE_RECENTCLIPS ?? "true") !== "true"} className="buffer-choice min-h-11 flex-1 rounded-full text-sm font-medium" data-selected={(data.ARCHIVE_RECENTCLIPS ?? "true") === "true" && data.ARCHIVE_RECENTCLIPS_DRIVING_ONLY !== "true" ? "true" : "false"} onClick={() => onChange("ARCHIVE_RECENTCLIPS_DRIVING_ONLY", "false")}>All footage</button>
-                    <button type="button" aria-pressed={data.ARCHIVE_RECENTCLIPS_DRIVING_ONLY === "true"} disabled={(data.ARCHIVE_RECENTCLIPS ?? "true") !== "true"} className="buffer-choice min-h-11 flex-1 rounded-full text-sm font-medium" data-selected={data.ARCHIVE_RECENTCLIPS_DRIVING_ONLY === "true" ? "true" : "false"} onClick={() => onChange("ARCHIVE_RECENTCLIPS_DRIVING_ONLY", "true")}>Driving only</button>
+                    <button type="button" aria-pressed={(data.ARCHIVE_RECENTCLIPS ?? "false") === "true" && data.ARCHIVE_RECENTCLIPS_DRIVING_ONLY !== "true"} disabled={(data.ARCHIVE_RECENTCLIPS ?? "false") !== "true"} className="buffer-choice min-h-11 flex-1 rounded-full text-sm font-medium" data-selected={(data.ARCHIVE_RECENTCLIPS ?? "false") === "true" && data.ARCHIVE_RECENTCLIPS_DRIVING_ONLY !== "true" ? "true" : "false"} onClick={() => onChange("ARCHIVE_RECENTCLIPS_DRIVING_ONLY", "false")}>All footage</button>
+                    <button type="button" aria-pressed={data.ARCHIVE_RECENTCLIPS_DRIVING_ONLY === "true"} disabled={(data.ARCHIVE_RECENTCLIPS ?? "false") !== "true"} className="buffer-choice min-h-11 flex-1 rounded-full text-sm font-medium" data-selected={data.ARCHIVE_RECENTCLIPS_DRIVING_ONLY === "true" ? "true" : "false"} onClick={() => onChange("ARCHIVE_RECENTCLIPS_DRIVING_ONLY", "true")}>Driving only</button>
                   </div>
                   <p className="text-xs text-slate-500">
                     Driving only keeps buffer clips where the car left Park. Cars that don&apos;t record driving data keep every clip.
-                    {(data.ARCHIVE_RECENTCLIPS ?? "true") !== "true" ? " Turn on the dashcam buffer to choose this." : ""}
+                    {(data.ARCHIVE_RECENTCLIPS ?? "false") !== "true" ? " Turn on the dashcam buffer to choose this." : ""}
                   </p>
                 </div>
               )}

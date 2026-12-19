@@ -1150,11 +1150,15 @@ pub async fn charging_action(
     {
         Ok(_) => {
             LATEST_CHARGE_CACHE.clear();
-            let _ = sentryusb_shell::run(
-                "systemctl",
-                &["kill", "-s", "SIGUSR1", "sentryusb-telemetry"],
-            )
-            .await;
+            let command = match req.action.as_str() {
+                "start" => "charge_start",
+                "stop" => "charge_stop",
+                "setAmps" => "set_charging_amps",
+                "setLimit" => "set_charge_limit",
+                _ => "",
+            };
+            let value = req.value.map(|n| n as f64);
+            crate::ble::arm_confirmation_detail(command, None, value, None).await;
             (StatusCode::OK, Json(serde_json::json!({ "ok": true })))
         }
         Err(e) => crate::json_error(

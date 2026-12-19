@@ -2,9 +2,12 @@
 //!
 //! Browsers keep about six plain HTTP connections to one host, so six camera
 //! streams stall. This listens on its own port with TLS and HTTP/2 so those
-//! streams share one connection. The ordinary server keeps its port. Ports
-//! 80, 443, 8080, and 8443 stay reserved. This listener uses 8444 only when
-//! that port is free and sentry-h2proxy is not installed.
+//! streams share one connection. The ordinary server keeps port 80. HTTPS
+//! moves to 443 on this listener. Ports 8080 and 8443 stay reserved so a
+//! leftover proxy cannot be displaced by accident. If Caddy still owns 443,
+//! the cutover waits until the car is parked, stops Caddy without deleting
+//! its config, and binds 443 only after that port is free. A failed bind
+//! starts Caddy again.
 //!
 //! `VIEWER_HTTP2` defaults on when the key is missing, so an existing
 //! `sentryusb.conf` is not rewritten at boot. `false` turns the listener off.
@@ -34,13 +37,18 @@ use tower::ServiceExt;
 use x509_parser::prelude::*;
 
 pub const KEY: &str = "VIEWER_HTTP2";
-pub const PORT: u16 = 8444;
-const RESERVED_PORTS: &[u16] = &[80, 443, 8080, 8443];
+pub const PORT: u16 = 443;
+pub const FALLBACK_PORT: u16 = 8444;
+const REDIRECT_PORT: u16 = 8080;
+const RESERVED_PORTS: &[u16] = &[80, 8080, 8443];
+const CADDY_UNIT: &str = "sentry-h2proxy";
+const RETIRED_MARK: &str = "/mutable/sentryusb-caddy-retired";
 const CA_CN: &str = "SentryMode Local Proxy CA";
 const REASON_CERT: &str = "The certificate could not be created. Playback stays on the regular connection.";
 
 static APP: OnceLock<axum::Router> = OnceLock::new();
 static HTTP_PORT: AtomicU16 = AtomicU16::new(0);
+static BOUND_PORT: AtomicU16 = AtomicU16::new(0);
 static GENERATION: AtomicU64 = AtomicU64::new(1);
 static STOP: Mutex<Option<tokio::sync::watch::Sender<bool>>> = Mutex::new(None);
 static SHARED: Mutex<Shared> = Mutex::new(Shared {
@@ -107,7 +115,7 @@ pub async fn status() -> impl IntoResponse {
     let body = serde_json::json!({
         "enabled": setting_enabled(),
         "running": shared.running,
-        "port": PORT,
+        "port": bound_port(),
         "http_port": http_port(),
         "reason": shared.reason,
         "reused_existing": shared.reused,
@@ -160,30 +168,147 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
+fn bound_port() -> u16 {
+    match BOUND_PORT.load(Ordering::Relaxed) {
+        0 => PORT,
+        port => port,
+    }
+}
+
+fn car_is_parked() -> bool {
+    let Ok(text) = fs::read_to_string("/mutable/sentryusb-ble-gate.txt") else { return false };
+    text.lines().any(|line| matches!(line.strip_prefix("shift_state=").map(str::trim), Some("Park" | "P")))
+}
+
+fn retired() -> bool {
+    Path::new(RETIRED_MARK).is_file()
+}
+
+async fn caddy_active() -> bool {
+    sentryusb_shell::run("systemctl", &["is-active", "--quiet", CADDY_UNIT]).await.is_ok()
+}
+
+async fn stop_caddy() -> Result<(), String> {
+    sentryusb_shell::run("systemctl", &["stop", CADDY_UNIT]).await.map_err(|e| format!("could not stop Caddy: {e}"))?;
+    let _ = sentryusb_shell::run("systemctl", &["disable", CADDY_UNIT]).await;
+    let _ = fs::write(RETIRED_MARK, "retired\n");
+    Ok(())
+}
+
+async fn restore_caddy(reason: &str) {
+    tracing::warn!("viewer HTTPS fell back to Caddy: {reason}");
+    let _ = sentryusb_shell::run("systemctl", &["enable", CADDY_UNIT]).await;
+    let _ = sentryusb_shell::run("systemctl", &["start", CADDY_UNIT]).await;
+    let _ = fs::remove_file(RETIRED_MARK);
+    clear_redirect().await;
+}
+
+async fn clear_redirect() {
+    let _ = sentryusb_shell::run("nft", &["delete", "table", "inet", "sentryusb_viewer"]).await;
+}
+
+async fn install_redirect() {
+    clear_redirect().await;
+    let rules = "table inet sentryusb_viewer {\n  chain prerouting {\n    type nat hook prerouting priority dstnat; policy accept;\n    tcp dport 80 redirect to :8080\n  }\n}\n";
+    let path = PathBuf::from(sentryusb_config::mutable_dir()).join("sentryusb-viewer.nft");
+    if fs::write(&path, rules).is_err() {
+        tracing::warn!("port 80 redirect was not installed; plain port 80 still serves the viewer");
+        return;
+    }
+    let file = path.to_string_lossy().into_owned();
+    if sentryusb_shell::run("nft", &["-f", &file]).await.is_err() {
+        tracing::warn!("port 80 redirect was not installed; plain port 80 still serves the viewer");
+        clear_redirect().await;
+        return;
+    }
+    tokio::spawn(redirect_loop());
+}
+
+fn redirect_response(request: &str) -> String {
+    let host = request.lines().find_map(|line| line.strip_prefix("Host:").or_else(|| line.strip_prefix("host:")))
+        .map(str::trim)
+        .filter(|host| !host.is_empty() && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']')))
+        .unwrap_or("localhost");
+    let host = host.split(':').next().unwrap_or(host);
+    format!("HTTP/1.1 302 Found\r\nLocation: https://{host}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+}
+
+async fn redirect_loop() {
+    let addr = SocketAddr::from((Ipv6Addr::UNSPECIFIED, REDIRECT_PORT));
+    let Ok(listener) = TcpListener::bind(addr).await else {
+        tracing::warn!("port 8080 was not free, so port 80 stays on the regular viewer");
+        clear_redirect().await;
+        return;
+    };
+    loop {
+        if BOUND_PORT.load(Ordering::Relaxed) != PORT {
+            break;
+        }
+        let accepted = tokio::time::timeout(std::time::Duration::from_secs(2), listener.accept()).await;
+        let Ok(Ok((mut stream, _))) = accepted else { continue };
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut buf = vec![0u8; 1024];
+            let n = stream.read(&mut buf).await.unwrap_or(0);
+            let request = String::from_utf8_lossy(&buf[..n]);
+            let body = redirect_response(&request);
+            let _ = stream.write_all(body.as_bytes()).await;
+        });
+    }
+}
+
 async fn apply(generation: u64) {
     stop_listener();
+    BOUND_PORT.store(0, Ordering::Relaxed);
     if !setting_enabled() {
+        if retired() {
+            restore_caddy("VIEWER_HTTP2 is off").await;
+        } else {
+            clear_redirect().await;
+        }
         remember(false, None, false, None, true);
         return;
     }
-    if proxy_installed(&proxy_markers()) {
-        tracing::info!("sentry-h2proxy is installed, so the native viewer stays off");
-        let _ = tokio::task::spawn_blocking(retire_stray_store).await;
-        remember(false, None, false, None, true);
-        return;
+    let caddy_here = proxy_installed(&proxy_markers()) || caddy_active().await;
+    if caddy_here && !retired() {
+        if !car_is_parked() {
+            tracing::info!("Caddy stays on 443 until the car is parked");
+            remember(false, None, false, None, true);
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                if generation == GENERATION.load(Ordering::Relaxed) {
+                    refresh();
+                }
+            });
+            return;
+        }
+        if let Err(reason) = stop_caddy().await {
+            tracing::warn!("{reason}");
+            remember(false, Some(reason), false, None, false);
+            return;
+        }
+        // Caddy has released 443. Bind only after the port looks free.
+        if !port_looks_free(PORT) {
+            restore_caddy("port 443 was still busy after Caddy stopped").await;
+            remember(false, Some("Port 443 was still busy. Caddy was started again.".into()), false, None, false);
+            return;
+        }
     }
     let Some(app) = APP.get().cloned() else {
         return;
     };
+    let _ = tokio::task::spawn_blocking(retire_stray_store).await;
     let material = match tokio::task::spawn_blocking(prepare_default).await {
         Ok(Ok(material)) => material,
         Ok(Err(reason)) => {
             tracing::warn!("viewer HTTP/2 certificate was not created: {reason}");
+            if retired() { restore_caddy("certificate failed").await; }
             remember(false, Some(REASON_CERT.into()), false, None, false);
             return;
         }
         Err(error) => {
             tracing::warn!("viewer HTTP/2 certificate task failed: {error}");
+            if retired() { restore_caddy("certificate failed").await; }
             remember(false, Some(REASON_CERT.into()), false, None, false);
             return;
         }
@@ -195,18 +320,37 @@ async fn apply(generation: u64) {
         Ok(config) => config,
         Err(error) => {
             tracing::warn!("viewer HTTP/2 certificate was rejected: {error}");
+            if retired() { restore_caddy("certificate failed").await; }
             remember(false, Some(REASON_CERT.into()), false, None, false);
             return;
         }
     };
-    let listener = match open_listener(PORT).await {
+    let mut port = PORT;
+    let listener = match open_listener(port).await {
         Ok(listener) => listener,
+        Err(reason) if !caddy_here && port_looks_free(FALLBACK_PORT) => {
+            tracing::warn!("viewer HTTPS could not bind 443 ({reason}); trying 8444");
+            port = FALLBACK_PORT;
+            match open_listener(port).await {
+                Ok(listener) => listener,
+                Err(reason) => {
+                    tracing::warn!("viewer HTTP/2 stayed off: {reason}");
+                    remember(false, None, material.reused, certificate_blocks(&material.ca_pem), true);
+                    return;
+                }
+            }
+        }
         Err(reason) => {
             tracing::warn!("viewer HTTP/2 stayed off: {reason}");
+            if retired() { restore_caddy(reason).await; }
             remember(false, None, material.reused, certificate_blocks(&material.ca_pem), true);
             return;
         }
     };
+    BOUND_PORT.store(port, Ordering::Relaxed);
+    if port == PORT {
+        install_redirect().await;
+    }
     if generation != GENERATION.load(Ordering::Relaxed) {
         return;
     }
@@ -215,7 +359,7 @@ async fn apply(generation: u64) {
     remember(true, None, material.reused, certificate_blocks(&material.ca_pem), false);
     tracing::info!(
         reused = material.reused,
-        "viewer HTTP/2 is listening. The regular server and port 443 are unchanged."
+        "viewer HTTP/2 is listening on the secure port. Plain port 80 stays available when HTTPS is down."
     );
     let acceptor = TlsAcceptor::from(config);
     tokio::spawn(accept_loop(listener, acceptor, app, stop_rx, generation));
@@ -893,14 +1037,23 @@ mod tests {
 
     #[tokio::test]
     async fn reserved_ports_are_not_bound() {
-        for port in [80u16, 443, 8080] {
+        for port in [80u16, 8080] {
             assert_eq!(open_listener(port).await.unwrap_err(), "reserved");
         }
+        assert!(!port_reserved(443));
         let was_free = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 8443)).is_ok();
         assert_eq!(open_listener(8443).await.unwrap_err(), "reserved");
         if was_free {
             assert!(std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 8443)).is_ok());
         }
+    }
+
+    #[test]
+    fn the_http_redirect_keeps_the_host_and_drops_a_bad_one() {
+        let ok = redirect_response("GET / HTTP/1.1\r\nHost: sentryusb.local\r\n\r\n");
+        assert!(ok.contains("Location: https://sentryusb.local/"));
+        let bad = redirect_response("GET / HTTP/1.1\r\nHost: evil.example/path\r\n\r\n");
+        assert!(bad.contains("Location: https://localhost/"));
     }
 
     #[test]

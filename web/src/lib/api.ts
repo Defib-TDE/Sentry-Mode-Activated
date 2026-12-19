@@ -149,6 +149,7 @@ export interface ClipEntry {
   path: string
   files: string[]
   event?: EventMeta
+  context?: { locked?: boolean | null; door_open?: boolean | null }
   /** Set on a Recent day summary. File names load when the day is opened. */
   minutes?: number
   sentry?: number

@@ -179,6 +179,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/system/wifi-firmware/rollback", post(crate::wifi_firmware::rollback))
         .route("/api/wifi/networks", get(crate::wifi_manage::networks))
         .route("/api/wifi/switch", post(crate::wifi_manage::switch_network))
+        .route("/api/wifi/forget", post(crate::wifi_manage::forget))
+        .route("/api/wifi/edit", post(crate::wifi_manage::edit))
         .route("/api/car/command", post(crate::car_controls::car_command))
         // Storage repair
         .route("/api/storage/health", get(crate::storage_repair::storage_health))

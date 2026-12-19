@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
-  CONFIRM_DELAYS_MS, CONFIRM_LIMIT_MS, climateConfirmed, pendingLabel, portConfirmed, sentryConfirmed, tempConfirmed, timedOut,
+  CONFIRM_DELAYS_MS, CONFIRM_LIMIT_MS, STATELESS_SENT_MS, chargingConfirmed, climateConfirmed, flagConfirmed, numberConfirmed, pendingLabel, portConfirmed, sentryConfirmed, tempConfirmed, timedOut,
 } from "./commandConfirm.ts"
 
 test("a control stays pending until the reading matches, and gives up at 30 seconds", () => {
@@ -19,4 +19,10 @@ test("a control stays pending until the reading matches, and gives up at 30 seco
   assert.equal(timedOut(1_000, 1_000 + CONFIRM_LIMIT_MS - 1), false)
   assert.equal(timedOut(1_000, 1_000 + CONFIRM_LIMIT_MS), true)
   assert.deepEqual(CONFIRM_DELAYS_MS, [2_000, 5_000, 10_000, 20_000])
+  assert.equal(STATELESS_SENT_MS, 2_000)
+  assert.equal(pendingLabel("windows", true), "Venting…")
+  assert.equal(flagConfirmed(true, true), true)
+  assert.equal(flagConfirmed(null, true), false)
+  assert.equal(numberConfirmed(80, 80), true)
+  assert.equal(chargingConfirmed(false, true), false)
 })

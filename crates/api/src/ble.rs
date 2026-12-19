@@ -755,9 +755,14 @@ pub(crate) fn invalidate_latest_sample() {
 /// The steady poll is left alone. SIGUSR2 only wakes the sampler; it does
 /// not request the full-state poll that SIGUSR1 does.
 pub(crate) async fn arm_confirmation(command: &str, temp_c: Option<f64>) {
+    arm_confirmation_detail(command, temp_c, temp_c, None).await;
+}
+
+/// Same confirmation, with the seat, mode, limit or amps the command set.
+pub(crate) async fn arm_confirmation_detail(command: &str, temp_c: Option<f64>, value: Option<f64>, target: Option<&str>) {
     use sentryusb_shell::command_followup::{self, PATH};
     let now = command_followup::unix_now();
-    if let Some(plan) = command_followup::plan(command, temp_c, now) {
+    if let Some(plan) = command_followup::plan(command, temp_c, value, target, now) {
         if let Err(e) = command_followup::save(std::path::Path::new(PATH), plan) {
             tracing::warn!("command confirmation was not armed ({e})");
         }

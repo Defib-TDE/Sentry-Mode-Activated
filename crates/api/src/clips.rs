@@ -39,6 +39,9 @@ struct ClipEntry {
     /// Saved event folders whose name starts with this day.
     #[serde(skip_serializing_if = "Option::is_none")]
     saved: Option<u32>,
+    /// Lock and door state recorded when Sentry context is turned on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -210,6 +213,7 @@ fn list_clips_in(
             (None, None, None, files)
         };
 
+        let context = if category == "SentryClips" { sentry_context_for(&dir_name) } else { None };
         entries.push(ClipEntry {
             date: dir_name.clone(),
             path: format!("/TeslaCam/{}/{}", category, dir_name),
@@ -218,6 +222,7 @@ fn list_clips_in(
             minutes,
             sentry,
             saved,
+            context,
         });
     }
 
@@ -226,6 +231,27 @@ fn list_clips_in(
         "clips": entries,
         "hasMore": has_more,
     }])
+}
+
+/// Nearest lock and door reading within ten minutes of the event folder.
+/// The file holds no coordinates.
+fn sentry_context_for(dir_name: &str) -> Option<serde_json::Value> {
+    let event_ts = chrono::NaiveDateTime::parse_from_str(dir_name, "%Y-%m-%d_%H-%M-%S").ok()?.and_utc().timestamp();
+    let text = std::fs::read_to_string("/mutable/sentryusb-sentry-context.jsonl").ok()?;
+    let mut best: Option<(i64, serde_json::Value)> = None;
+    for line in text.lines() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let Some(ts) = value.get("ts").and_then(|v| v.as_i64()) else { continue };
+        let delta = (ts - event_ts).abs();
+        if delta > 600 { continue }
+        if best.as_ref().is_none_or(|(seen, _)| delta < *seen) {
+            best = Some((delta, serde_json::json!({
+                "locked": value.get("locked").cloned().unwrap_or(serde_json::Value::Null),
+                "door_open": value.get("door_open").cloned().unwrap_or(serde_json::Value::Null),
+            })));
+        }
+    }
+    best.map(|(_, value)| value)
 }
 
 /// GET /api/clips?category=RecentClips&limit=20[&before=<date>]

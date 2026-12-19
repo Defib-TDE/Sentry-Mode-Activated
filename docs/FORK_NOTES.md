@@ -94,7 +94,8 @@ Telemetry verdicts are remembered as `driving-telemetry` / `parked-telemetry` so
 
 ## What was not ported
 
-- **Caddy / sentry-h2proxy stays.** It keeps ports 443, 8443, and 8080. The native viewer listens on 8444 only when that port is free and `/etc/caddy-sentry/Caddyfile` is absent. `VIEWER_HTTP2` is on when the key is missing and `false` turns the listener off. A CA already in `/etc/caddy-sentry/ca` (`root.crt` and `root.key`) is reused; a second CA is not created. The nftables port-80 redirect and the injected sidebar script are still not ported.
+- **Caddy cutover.** When the car is parked, the native listener stops `sentry-h2proxy` without deleting `/etc/caddy-sentry`, then binds HTTPS on 443 with the existing CA. If the bind or the certificate fails, Caddy is started again. `VIEWER_HTTP2=false` also restores Caddy. The nftables table `sentryusb_viewer` redirects port 80 to 8080 only while HTTPS is up; otherwise plain port 80 serves the viewer. The old injected sidebar script only added an Energy link, and Energy is already a sidebar entry.
+- **Automations, default off.** `AUTO_SENTRY_SCHEDULE`, `AUTO_SENTRY_GEOFENCE`, `BLE_KEEP_AWAKE_SMART`, and `SENTRY_EVENT_CONTEXT`. None of them lock or unlock the car.
 - **The standalone `/mutable/energy` site** and its 5-minute timer. The backend computes the report.
 - **Dirty-byte capping inside the watchdog.** It was already disabled (`DIRTY_BYTES=0`) because SentryUSB sets `vm.dirty_ratio`. The shipped script keeps that default.
 

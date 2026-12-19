@@ -635,6 +635,10 @@ export default function Dashboard() {
         setpointC={carStatusSample?.driver_temp_setting_c ?? null}
         climate={carStatusSample?.climate ?? null}
         shiftState={carStatusSample?.shift_state ?? null}
+        windowOpen={carStatusSample?.body?.window_open ?? null}
+        frunkOpen={carStatusSample?.body?.frunk_open ?? null}
+        trunkOpen={carStatusSample?.body?.trunk_open ?? null}
+        charging={currentCharge?.charging ?? null}
       />
 
       <ActivityTile driveStats={driveStats} archiveCycle={archiveCycle} archiveProgress={archiveProgress}
