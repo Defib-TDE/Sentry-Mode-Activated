@@ -61,6 +61,21 @@ pub fn device_label(agent: &str) -> String {
     format!("{device} {browser}")
 }
 
+/// Fill a session's device and times from the sign-in log when the session
+/// file was saved before those fields existed.
+pub fn session_details(prefix: &str, device: &str, created: i64, last_seen: i64) -> (String, i64, i64) {
+    let events = load();
+    let hit = events.iter().rev().find(|event| event.session == prefix && event.kind == "login_ok");
+    let device = if device.is_empty() || device == "Unknown device" {
+        hit.map(|event| event.device.clone()).filter(|label| !label.is_empty()).unwrap_or_else(|| "Unknown device".into())
+    } else {
+        device.to_string()
+    };
+    let created = if created > 0 { created } else { hit.map(|event| event.ts).unwrap_or(0) };
+    let last_seen = if last_seen > 0 { last_seen } else { created };
+    (device, created, last_seen)
+}
+
 pub fn prefix(token: &str) -> String {
     token.chars().take(8).collect()
 }

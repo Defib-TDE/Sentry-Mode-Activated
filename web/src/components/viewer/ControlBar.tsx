@@ -277,7 +277,7 @@ export default function ControlBar({
       {seekBar("@3xl:hidden")}
       <ClipClock clock={clock} stamp={stamp} scrub={scrubMoment} className="mb-1 @3xl:hidden" />
 
-      <div className="flex items-center gap-1 @sm:gap-1.5">
+      <div className="flex flex-wrap items-center gap-1 @sm:gap-1.5">
         {onPrevDrive && (
           <button type="button" onClick={onPrevDrive} className="min-h-11 rounded-full px-2 text-xs text-slate-200" aria-label="Previous drive">Previous drive</button>
         )}
@@ -294,7 +294,7 @@ export default function ControlBar({
         </button>
         <button
           onClick={player.togglePlay}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-500/20 text-blue-400 transition-colors hover:bg-blue-500/30"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-500/20 text-blue-400 transition-colors hover:bg-blue-500/30"
           title="Play or pause (Space)"
           aria-label={playing ? "Pause" : "Play"}
         >
@@ -330,7 +330,7 @@ export default function ControlBar({
         <select
           value={speed}
           onChange={(e) => player.setSpeed(Number(e.target.value))}
-          className="rounded-lg border border-white/10 bg-transparent py-1 pl-1.5 pr-1 text-[11px] font-medium text-slate-300 outline-none hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-blue-400"
+          className="min-h-11 rounded-lg border border-white/10 bg-transparent py-1 pl-1.5 pr-1 text-[11px] font-medium text-slate-300 outline-none hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-blue-400"
           title="Playback speed"
           aria-label="Playback speed"
         >

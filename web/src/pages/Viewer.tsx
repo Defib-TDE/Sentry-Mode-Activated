@@ -130,15 +130,34 @@ export default function Viewer() {
     setSelectedClip(null)
   }
 
+  const pinnedDrive = useRef<string | null>(null)
   useEffect(() => {
     const wanted = new URLSearchParams(window.location.search).get("drive")
-    if (!wanted || category !== "Drives" || loading) return
+    if (!wanted || category !== "Drives" || loading || pinnedDrive.current === wanted) return
     const clip = groups.find((g) => g.name === "Drives")?.clips.find((item) => item.date === wanted)
-    if (clip) void selectClip(clip)
+    if (clip) {
+      pinnedDrive.current = wanted
+      void selectClip(clip)
+      return
+    }
+    // The requested drive may be older than the first page. Ask for it directly
+    // so the default latest drive cannot replace it.
+    let stop = false
+    fetch(`/api/clips/drives?id=${encodeURIComponent(wanted)}`)
+      .then((res) => res.ok ? res.json() : null)
+      .then((body: { drive?: { start: string; end: string; minutes: number; path: string; files: string[]; distance_mi?: number | null; markers?: ClipEntry["markers"]; thumb?: string } | null } | null) => {
+        if (stop || !body?.drive) return
+        const drive = body.drive
+        pinnedDrive.current = wanted
+        void selectClip({ date: drive.start, end: drive.end, path: drive.path, files: drive.files, minutes: drive.minutes, distanceMi: drive.distance_mi, markers: drive.markers, thumb: drive.thumb })
+      })
+      .catch(() => {})
+    return () => { stop = true }
   }, [category, loading, groups])
 
   useEffect(() => {
     if (loading || selectedClip || autoOpened.current) return
+    if (new URLSearchParams(window.location.search).get("drive")) return
     const first = groups.find((g) => g.name === category)?.clips[0]
     if (!first) return
     autoOpened.current = category

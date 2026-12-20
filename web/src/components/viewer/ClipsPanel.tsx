@@ -6,6 +6,16 @@ import { formatClipClock, formatClipListLabel, parseClipStamp, parseEventTime } 
 import { cn } from "@/lib/utils"
 import { CAMERA_LABELS, CATEGORIES, formatEventReason } from "./clipEvents"
 
+function DriveThumb({ src }: { src?: string }) {
+  const failed = (() => { try { return sessionStorage.getItem("drive-thumb-miss") ?? "" } catch { return "" } })()
+  const [hide, setHide] = useState(!src || failed.split("\n").includes(src))
+  if (hide || !src) return <span aria-hidden="true" className="flex h-10 w-14 shrink-0 items-center justify-center rounded bg-white/5 text-[9px] text-slate-500">Drive</span>
+  return <img alt="" loading="lazy" src={src} className="h-10 w-14 shrink-0 rounded bg-black object-cover" onError={() => {
+    setHide(true)
+    try { sessionStorage.setItem("drive-thumb-miss", `${failed}\n${src}`) } catch { /* private mode */ }
+  }} />
+}
+
 const CATEGORY_LABELS: Record<string, string> = {
   RecentClips: "Recent",
   SavedClips: "Saved",
@@ -83,7 +93,7 @@ export default function ClipsPanel({
             onClick={() => onCategory(cat)}
             aria-pressed={category === cat}
             className={cn(
-              "flex-1 rounded-md px-1.5 py-1 text-xs font-medium transition-colors",
+              "min-h-11 flex-1 rounded-md px-1.5 py-1 text-xs font-medium transition-colors",
               category === cat ? "bg-blue-500/15 text-blue-400" : "text-slate-400 hover:bg-white/5 hover:text-slate-200",
             )}
           >
@@ -139,9 +149,7 @@ export default function ClipsPanel({
                 >
                   <div className="flex items-start gap-2">
                     {category === "Drives" && (
-                      clip.thumb
-                        ? <img alt="" loading="lazy" src={clip.thumb} className="h-10 w-14 shrink-0 rounded bg-black object-cover" onError={(event) => { event.currentTarget.style.display = "none" }} />
-                        : <span aria-hidden="true" className="flex h-10 w-14 shrink-0 items-center justify-center rounded bg-white/5 text-[9px] text-slate-500">Drive</span>
+                      <DriveThumb src={clip.thumb} />
                     )}
                     <div className="min-w-0">
                   <div className="text-xs font-medium">{formatClipListLabel(clip.date)}{clip.end && parseClipStamp(clip.end) != null ? ` – ${formatClipClock(parseClipStamp(clip.end)!)}` : ""}</div>

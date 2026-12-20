@@ -275,11 +275,12 @@ impl AuthState {
             for (token, session) in sessions.iter() {
                 if now >= session.expires { continue; }
                 let prefix = crate::signin_audit::prefix(token);
+                let (device, created, last_seen) = crate::signin_audit::session_details(&prefix, &session.device, session.created, session.last_seen);
                 rows.push(serde_json::json!({
                     "session": prefix,
-                    "device": session.device,
-                    "created": session.created,
-                    "last_seen": session.last_seen,
+                    "device": device,
+                    "created": created,
+                    "last_seen": last_seen,
                     "expires": unix_secs(session.expires),
                     "current": token == current,
                 }));

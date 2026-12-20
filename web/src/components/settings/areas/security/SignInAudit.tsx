@@ -59,7 +59,7 @@ export function SignInAudit() {
   return (
     <>
       {alert && <p className="mx-4 mt-3 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">A new device signed in: {alert}</p>}
-      <SettingsGroup title="Active sessions">
+      <SettingsGroup title="Active sessions" always>
         <div className="space-y-2 px-4 py-3">
           {sessions.length === 0 && <p className="text-sm text-slate-400">No other sessions are listed.</p>}
           {sessions.map((session) => (
@@ -79,7 +79,7 @@ export function SignInAudit() {
       <SettingsGroup title="Sign-in alerts">
         <SwitchRow settingKey="SIGNIN_ALERTS" label="Alert on a new sign-in device" hint="Off until you turn it on. The sign-in log itself is always kept." fallback="false" />
       </SettingsGroup>
-      <SettingsGroup title="Recent sign-ins">
+      <SettingsGroup title="Recent sign-ins" always>
         <div className="space-y-2 px-4 py-3">
           <div className="flex gap-2">
             {(["all", "ok", "failed"] as const).map((id) => (

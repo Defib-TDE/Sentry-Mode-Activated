@@ -338,6 +338,32 @@ pub struct DriveClipParams {
     min_minutes: Option<u32>,
     match_start: Option<String>,
     match_end: Option<String>,
+    id: Option<String>,
+}
+
+/// The drive whose footage overlaps the trip the most. No overlap means no footage.
+fn best_overlap(drives: &[serde_json::Value], start: &str, end: &str) -> Option<serde_json::Value> {
+    let trip_start = wall_secs(start)?;
+    let trip_end = wall_secs(end)?;
+    let mut best: Option<(i64, serde_json::Value)> = None;
+    for drive in drives {
+        let Some(from) = drive.get("start").and_then(|v| v.as_str()).and_then(wall_secs) else { continue };
+        let Some(last) = drive.get("end").and_then(|v| v.as_str()).and_then(wall_secs) else { continue };
+        let to = last + 60;
+        let overlap = trip_end.min(to) - trip_start.max(from);
+        if overlap <= 0 {
+            continue;
+        }
+        if best.as_ref().is_none_or(|(score, _)| overlap > *score) {
+            best = Some((overlap, drive.clone()));
+        }
+    }
+    best.map(|(_, drive)| drive)
+}
+
+fn wall_secs(value: &str) -> Option<i64> {
+    let key = wall_key(value)?;
+    chrono::NaiveDateTime::parse_from_str(&key, "%Y%m%d%H%M%S").ok().map(|time| time.and_utc().timestamp())
 }
 
 fn wall_key(value: &str) -> Option<String> {
@@ -379,23 +405,12 @@ pub async fn get_drive_clips(Query(params): Query<DriveClipParams>) -> (StatusCo
     }
     if !current.is_empty() { drives.push(drive_entry(&current)); }
     drives.reverse();
+    if let Some(id) = params.id.as_deref() {
+        let found = drives.into_iter().find(|drive| drive.get("id").and_then(|v| v.as_str()) == Some(id));
+        return (StatusCode::OK, Json(serde_json::json!({ "drive": found })));
+    }
     if let (Some(start), Some(end)) = (params.match_start.as_deref(), params.match_end.as_deref()) {
-        let start_key = wall_key(start);
-        let end_key = wall_key(end);
-        let found = drives.into_iter().find(|drive| {
-            let from = drive.get("start").and_then(|v| v.as_str()).and_then(wall_key);
-            let to = drive.get("end").and_then(|v| v.as_str()).and_then(wall_key);
-            match (from, to, start_key.clone(), end_key.clone()) {
-                (Some(from), Some(to), Some(start_key), Some(end_key)) => {
-                    let to_end = chrono::NaiveDateTime::parse_from_str(&to, "%Y%m%d%H%M%S")
-                        .ok()
-                        .map(|time| (time + chrono::Duration::seconds(60)).format("%Y%m%d%H%M%S").to_string())
-                        .unwrap_or(to);
-                    from <= end_key && to_end >= start_key
-                }
-                _ => false,
-            }
-        });
+        let found = best_overlap(&drives, start, end);
         return (StatusCode::OK, Json(serde_json::json!({ "drive": found })));
     }
     drives.retain(|drive| {
@@ -430,16 +445,23 @@ pub async fn drive_thumb(Query(params): Query<std::collections::HashMap<String, 
         if let Some(dir) = cache.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let made = tokio::process::Command::new("ffmpeg")
-            .args(["-y", "-ss", "0.1", "-i"])
+        static THUMB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _guard = THUMB_LOCK.lock().await;
+        if cache.is_file() {
+            // Another request finished this thumb while this one waited.
+        } else {
+        let ffmpeg = if std::path::Path::new("/root/bin/ffmpeg").is_file() { "/root/bin/ffmpeg" } else { "ffmpeg" };
+        let made = tokio::process::Command::new("ionice")
+            .args(["-c", "3", "nice", "-n", "15", ffmpeg, "-y", "-ss", "2", "-i"])
             .arg(&source)
-            .args(["-frames:v", "1", "-vf", "scale=160:-2"])
+            .args(["-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "6"])
             .arg(&cache)
             .output()
             .await;
         if !matches!(made, Ok(output) if output.status.success() && cache.is_file()) {
             let _ = std::fs::remove_file(&cache);
             return crate::json_error(StatusCode::NOT_FOUND, "No thumbnail for that drive.").into_response();
+        }
         }
     }
     match std::fs::read(&cache) {
@@ -565,7 +587,12 @@ fn clip_telemetry_blocking(
     // Deduplication would destroy the frame-to-time overlay mapping.
     let scan = match sentryusb_drives::extract::scan_sei_frames(cleaned_str.as_ref()) {
         Ok(scan) => scan,
-        Err(e) => return crate::json_error(StatusCode::NOT_FOUND, &format!("could not read file: {}", e)),
+        Err(_) => {
+            return (
+                StatusCode::OK,
+                Json(serde_json::json!({ "frames": [], "duration_sec": 0, "has_gps": false, "has_autopilot": false })),
+            );
+        }
     };
     let (points, gear_states, ap_states, speeds, accel_positions, flag_bytes, accel_x, accel_y) =
         &scan.arrays;
@@ -911,6 +938,17 @@ mod sample_time_tests {
         let scan = scan((0..600).collect(), 1800);
         assert_eq!(sample_time(&scan, None, 0, 60.0), 0.0);
         assert!((sample_time(&scan, None, 599, 60.0) - 599.0 / 30.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_trip_matches_the_drive_it_overlaps_most() {
+        let drives = vec![
+            serde_json::json!({"id": "2026-12-19_20-52-22", "start": "2026-12-19_20-52-22", "end": "2026-12-19_21-05-00"}),
+            serde_json::json!({"id": "2026-12-19_19-49-55", "start": "2026-12-19_19-49-55", "end": "2026-12-19_20-20-00"}),
+        ];
+        let found = super::best_overlap(&drives, "2026-12-19T20:06:00", "2026-12-19T20:18:00").unwrap();
+        assert_eq!(found["id"], "2026-12-19_19-49-55");
+        assert!(super::best_overlap(&drives, "2026-12-19T16:35:00", "2026-12-19T16:50:00").is_none());
     }
 
     #[test]

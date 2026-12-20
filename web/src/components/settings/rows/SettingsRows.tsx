@@ -60,11 +60,11 @@ interface GroupProps {
 }
 
 /** A titled box of rows. It hides itself while it has no rows to show. */
-export function SettingsGroup({ title, children }: GroupProps) {
+export function SettingsGroup({ title, children, always = false }: GroupProps & { always?: boolean }) {
   const { filter } = useAreaScope()
   const [count, register] = useRowCount()
   return (
-    <section className={cn(filter ? "mt-1.5 first:mt-0" : "mt-[18px]", count === 0 && "hidden")}>
+    <section className={cn(filter ? "mt-1.5 first:mt-0" : "mt-[18px]", !always && count === 0 && "hidden")}>
       {!filter && <h3 className="section-label mb-1.5">{title}</h3>}
       <div className={ROWS_BOX}>
         <GroupContext.Provider value={register}>{children}</GroupContext.Provider>
