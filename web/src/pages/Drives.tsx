@@ -20,6 +20,7 @@ export default function Drives() {
   // first paint never shows a unit the user didn't pick. The fetch
   // pattern mirrors Dashboard.tsx / Viewer.tsx / FSDAnalytics.tsx.
   const [metric, setMetric] = useState(false)
+  const [playingTrip, setPlayingTrip] = useState<string | null>(null)
   useEffect(() => {
     let cancelled = false
     fetch("/api/setup/config")
@@ -258,6 +259,8 @@ export default function Drives() {
               selected={selected.has(d.startTime)}
               onToggleSelected={onToggleSelected}
               onTagsChange={onTagsChange}
+              playing={playingTrip === d.startTime}
+              onPlayFootage={setPlayingTrip}
             />
           ))}
       </div>
