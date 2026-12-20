@@ -32,7 +32,6 @@ import {
 } from "@/lib/drive-format"
 import type { DriveDetail as DriveDetailType } from "@/types/drives"
 import { TripPlayer } from "@/components/drives/TripPlayer"
-import { footageOffset } from "@/lib/routeSeek"
 import { DriveMap } from "@/components/drives/DriveMap"
 import { DriveScrubber } from "@/components/drives/DriveScrubber"
 import { BatteryLevelIcon } from "@/components/drives/BatteryLevelIcon"
@@ -54,11 +53,11 @@ export default function DriveDetail() {
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
       <Link
-        to="/drives"
+        to="/trips"
         className="mb-4 inline-flex items-center gap-2 text-sm text-slate-400 hover:text-slate-200"
       >
         <ArrowBackIcon className="h-4 w-4" />
-        Back to drives
+        Back to trips
       </Link>
 
       {loading && (
@@ -88,7 +87,6 @@ interface DriveDetailContentProps {
 function DriveDetailContent({ drive, onSaveTags }: DriveDetailContentProps) {
   const { setTotal, setIndex } = useScrubberActions()
   const [seekPointMs, setSeekPointMs] = useState<number | null>(null)
-  const [seekNote, setSeekNote] = useState<string | null>(null)
   // Distance/speed/temperature unit, sourced from setup config
   // (DRIVE_MAP_UNIT). Default to imperial — same default as the wizard
   // and as Drives.tsx so the first paint never shows an unintended
@@ -114,7 +112,6 @@ function DriveDetailContent({ drive, onSaveTags }: DriveDetailContentProps) {
     }
   }, [])
   const [showFsdEvents, setShowFsdEvents] = useState(true)
-  const [footageOpen, setFootageOpen] = useState(true)
   const hasFsdEvents = (drive.fsdEvents ?? []).length > 0
 
   // Per-sample battery time-series for the playback info card on the
@@ -211,27 +208,9 @@ function DriveDetailContent({ drive, onSaveTags }: DriveDetailContentProps) {
 
   return (
     <>
-      {footageOpen && drive.endTime && (
-        <TripPlayer startTime={drive.startTime} endTime={drive.endTime} seekPointMs={seekPointMs} onTime={(seconds) => {
-          let best = 0
-          let bestDelta = Infinity
-          monoPoints.forEach((point, index) => {
-            const pointSec = point[2] > 1e12 ? point[2] / 1000 - (footageOffset(drive.startTime, point[2], drive.startTime, drive.endTime ?? drive.startTime) ?? 0) : point[2] / 1000
-            const delta = Math.abs(pointSec - seconds)
-            if (delta < bestDelta) { bestDelta = delta; best = index }
-          })
-          setIndex(best)
-        }} onClose={() => setFootageOpen(false)} />
-      )}
-      {seekNote && <p className="mt-2 text-sm text-amber-200">{seekNote}</p>}
-      <div className="mt-3">
-        <button type="button" className="min-h-11 rounded-full bg-white/10 px-3 text-sm text-slate-100" onClick={() => setFootageOpen(true)}>Play footage</button>
-        <DriveViewerLink startTime={drive.startTime} endTime={drive.endTime} />
-      </div>
-
       <div className="flex items-start justify-between gap-3">
         <h1 className="text-2xl font-semibold text-slate-100 sm:text-3xl">
-          {drive.summon ? "Summon to" : "Drive to"} {title}
+          {drive.summon ? "Summon to" : "Trip to"} {title}
         </h1>
         {showTessieBadge && (
           <span className="mt-1 inline-flex shrink-0 items-center rounded-full bg-violet-500/15 px-2 py-0.5 text-xs font-medium text-violet-200 ring-1 ring-inset ring-violet-400/30">
@@ -259,7 +238,24 @@ function DriveDetailContent({ drive, onSaveTags }: DriveDetailContentProps) {
         </div>
       )}
 
-      <div className={hasFsdEvents ? "mt-2" : "mt-4"}>
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        {drive.endTime && (
+          <TripPlayer
+            startTime={drive.startTime}
+            endTime={drive.endTime}
+            seekPointMs={seekPointMs}
+            onTime={(seconds) => {
+              let best = 0
+              let bestDelta = Infinity
+              monoPoints.forEach((point, index) => {
+                const pointSec = point[2] > 1e12 ? point[2] / 1000 : point[2] / 1000
+                const delta = Math.abs(pointSec - seconds)
+                if (delta < bestDelta) { bestDelta = delta; best = index }
+              })
+              setIndex(best)
+            }}
+          />
+        )}
         <div className="relative">
           <DriveMap
             points={monoPoints}
@@ -272,14 +268,7 @@ function DriveDetailContent({ drive, onSaveTags }: DriveDetailContentProps) {
             batterySeries={batterySeries}
             onRouteTap={(index) => {
               const point = monoPoints[index]
-              if (!point || !drive.endTime) { setSeekNote("No footage for that moment."); return }
-              const offset = footageOffset(drive.startTime, point[2], drive.startTime, drive.endTime)
-              if (offset === null) {
-                setSeekNote("No footage for that moment.")
-                return
-              }
-              setSeekNote(null)
-              setFootageOpen(true)
+              if (!point || !drive.endTime) { setSeekPointMs(-1); return }
               setSeekPointMs(point[2])
               setIndex(index)
             }}
@@ -291,6 +280,7 @@ function DriveDetailContent({ drive, onSaveTags }: DriveDetailContentProps) {
             <TagPopover tags={drive.tags ?? []} onChange={onSaveTags} />
           </div>
         </div>
+      </div>
         {/* DriveScrubber now renders the FSD engagement overlay on its
             own track — the standalone FsdEngagementStripe is retired. */}
         <DriveScrubber
@@ -298,7 +288,6 @@ function DriveDetailContent({ drive, onSaveTags }: DriveDetailContentProps) {
           startTime={drive.startTime}
           fsdStates={monoFsdStates}
         />
-      </div>
 
       <div className="mt-6">
         <DualPinBlock
@@ -685,19 +674,3 @@ function TirePressureSection({ drive }: { drive: DriveDetailType }) {
     </>
   )
 }
-
-function DriveViewerLink({ startTime, endTime }: { startTime: string; endTime: string }) {
-  const [href, setHref] = useState<string | null>(null)
-  useEffect(() => {
-    const query = new URLSearchParams({ match_start: startTime, match_end: endTime })
-    fetch(`/api/clips/drives?${query}`)
-      .then((res) => res.ok ? res.json() : null)
-      .then((body: { drive?: { id: string } | null } | null) => {
-        setHref(body?.drive ? `/viewer?drive=${encodeURIComponent(body.drive.id)}` : null)
-      })
-      .catch(() => setHref(null))
-  }, [startTime, endTime])
-  if (!href) return null
-  return <Link to={href} className="ml-2 inline-flex min-h-11 items-center rounded-full px-3 text-sm text-slate-100">Open in Viewer</Link>
-}
-

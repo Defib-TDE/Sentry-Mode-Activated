@@ -11,8 +11,9 @@ interface DriveClip {
   files: string[]
 }
 
-const CAMERAS = ["back", "left_repeater", "right_repeater", "left_pillar", "right_pillar"] as const
+const CAMERAS = ["front", "back", "left_repeater", "right_repeater", "left_pillar", "right_pillar"] as const
 const LABEL: Record<string, string> = {
+  front: "Front",
   back: "Rear",
   left_repeater: "Left repeater",
   right_repeater: "Right repeater",
@@ -20,19 +21,21 @@ const LABEL: Record<string, string> = {
   right_pillar: "Right pillar",
 }
 
-/** Front-camera player for one trip. Other cameras load only when opened. */
-export function TripPlayer({ startTime, endTime, onClose, seekPointMs, onTime }: {
+/** Inline trip player. One video, reserved 16:9 space, cameras swap the source. */
+export function TripPlayer({ startTime, endTime, seekPointMs, onTime, onClose }: {
   startTime: string
   endTime: string
-  onClose: () => void
   seekPointMs?: number | null
   onTime?: (seconds: number) => void
+  onClose?: () => void
 }) {
   const [drive, setDrive] = useState<DriveClip | null | undefined>(undefined)
   const [segment, setSegment] = useState(0)
-  const [extra, setExtra] = useState<string[]>([])
+  const [camera, setCamera] = useState<(typeof CAMERAS)[number]>("front")
   const [note, setNote] = useState<string | null>(null)
+  const pendingSeek = useRef<number | null>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let stop = false
@@ -48,80 +51,92 @@ export function TripPlayer({ startTime, endTime, onClose, seekPointMs, onTime }:
     return () => { stop = true }
   }, [startTime, endTime])
 
-  const fronts = useMemo(() => (drive?.files ?? []).filter((file) => file.endsWith("-front.mp4")).sort(), [drive])
-  const stamp = fronts[segment]?.split("/").pop()?.replace(/-front\.mp4$/, "") ?? ""
-  const src = drive && fronts[segment] ? `${drive.path}/${fronts[segment]}` : null
+  const stamps = useMemo(() => {
+    const names = (drive?.files ?? []).map((file) => file.split("/").pop() ?? file)
+    return [...new Set(names.map((name) => name.replace(/-(front|back|left_repeater|right_repeater|left_pillar|right_pillar)\.mp4$/, "")).filter((name) => name !== ""))].sort()
+  }, [drive])
+  const stamp = stamps[segment] ?? ""
+  const file = drive?.files.find((name) => name.endsWith(`${stamp}-${camera}.mp4`))
+  const src = drive && file ? `${drive.path}/${file}` : null
 
   useEffect(() => {
     if (seekPointMs == null || !drive) return
+    if (seekPointMs < 0) {
+      setNote("No footage for that moment.")
+      return
+    }
     const offset = footageOffset(startTime, seekPointMs, drive.start, drive.end)
     if (offset === null) {
       setNote("No footage for that moment.")
       return
     }
     const next = segmentAt(offset)
-    if (next.index >= fronts.length) {
+    if (next.index >= stamps.length) {
       setNote("No footage for that moment.")
       return
     }
     setNote(null)
+    pendingSeek.current = next.into
     setSegment(next.index)
     const video = videoRef.current
-    if (video) video.currentTime = next.into
-  }, [seekPointMs, drive, fronts.length, startTime])
+    if (video && video.readyState >= 1) {
+      video.currentTime = next.into
+      pendingSeek.current = null
+    }
+  }, [seekPointMs, drive, stamps.length, startTime])
+
+  function enterFullscreen() {
+    const video = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null
+    if (rootRef.current?.requestFullscreen) void rootRef.current.requestFullscreen()
+    else video?.webkitEnterFullscreen?.()
+  }
 
   return (
-    <div className="fixed inset-0 z-[800] flex items-end justify-center bg-black/60 p-3 sm:items-center" role="presentation" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Trip footage" className="glass-card w-full max-w-lg rounded-3xl p-4 sm:max-w-2xl" onClick={(event) => event.stopPropagation()}>
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="text-base font-semibold text-slate-50">Trip footage</h2>
-          <button type="button" className="min-h-11 rounded-full bg-white/10 px-3 text-sm text-slate-100" onClick={onClose}>Close</button>
+    <div ref={rootRef} data-trip-player="" className="w-full rounded-2xl border border-slate-700 bg-slate-950 p-3 text-slate-100">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h2 className="text-base font-semibold">Trip footage</h2>
+        <div className="flex gap-2">
+          {src && <button type="button" className="min-h-11 rounded-full bg-white/10 px-3 text-sm" onClick={enterFullscreen}>Fullscreen</button>}
+          {onClose && <button type="button" className="min-h-11 rounded-full bg-white/10 px-3 text-sm" onClick={onClose}>Close</button>}
         </div>
-        {drive === undefined && <p className="text-sm text-slate-400">Looking for footage…</p>}
-        {drive === null && <p className="text-sm text-slate-300">No footage for this trip. It may be outside the archive window.</p>}
-        {note && <p className="mb-2 text-sm text-amber-200">{note}</p>}
+      </div>
+      <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black">
+        {drive === undefined && <p className="absolute inset-0 flex items-center justify-center text-sm text-slate-300">Looking for footage…</p>}
+        {drive === null && <p className="absolute inset-0 flex items-center justify-center px-4 text-center text-sm text-slate-200">No footage for this trip.</p>}
+        {note && <p className="absolute inset-x-0 top-2 z-10 px-3 text-center text-sm text-amber-200">{note}</p>}
+        {drive && !src && !note && <p className="absolute inset-0 flex items-center justify-center text-sm text-slate-200">{LABEL[camera]} footage is missing.</p>}
         {src && (
           <video
             ref={videoRef}
-            className="aspect-video w-full rounded-2xl bg-black"
+            className="h-full w-full object-contain"
             src={src}
             controls
-            autoPlay
             playsInline
             muted
+            onLoadedMetadata={(event) => {
+              if (pendingSeek.current == null) return
+              event.currentTarget.currentTime = pendingSeek.current
+              pendingSeek.current = null
+            }}
             onTimeUpdate={(event) => onTime?.(segment * 60 + event.currentTarget.currentTime)}
-            onEnded={() => { if (segment + 1 < fronts.length) setSegment(segment + 1) }}
+            onEnded={() => { if (segment + 1 < stamps.length) setSegment(segment + 1) }}
           />
         )}
-        {src && <p className="mt-2 text-xs text-slate-400">Front camera</p>}
-        {drive && src && (
-          <div className="mt-2 flex flex-wrap gap-2">
-            {CAMERAS.map((cam) => {
-              const on = extra.includes(cam)
-              return (
-                <button key={cam} type="button" aria-pressed={on} className="min-h-11 rounded-full bg-white/10 px-3 text-xs text-slate-100" onClick={() => setExtra((prev) => on ? prev.filter((item) => item !== cam) : [...prev, cam])}>
-                  {LABEL[cam]}
-                </button>
-              )
-            })}
-          </div>
-        )}
-        {drive && extra.length > 0 && stamp && (
-          <div className="mt-2 grid grid-cols-2 gap-2">
-            {extra.map((cam) => {
-              const file = drive.files.find((name) => name.endsWith(`${stamp}-${cam}.mp4`))
-              return file
-                ? <video key={cam} className="aspect-video w-full rounded-xl bg-black" src={`${drive.path}/${file}`} muted playsInline autoPlay />
-                : <p key={cam} className="rounded-xl bg-white/5 p-3 text-xs text-slate-300">{LABEL[cam]} footage is missing.</p>
-            })}
-          </div>
-        )}
-        {drive && (
-          <Link to={`/viewer?drive=${encodeURIComponent(drive.id)}`} className="mt-3 inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold text-white" style={{ background: "var(--color-accent)" }}>
-            See all cameras
-          </Link>
-        )}
       </div>
+      {drive && (
+        <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+          {CAMERAS.map((cam) => (
+            <button key={cam} type="button" aria-pressed={camera === cam} className={`min-h-11 shrink-0 rounded-full px-3 text-xs ${camera === cam ? "bg-blue-500/30 text-blue-100" : "bg-white/10"}`} onClick={() => setCamera(cam)}>
+              {LABEL[cam]}
+            </button>
+          ))}
+        </div>
+      )}
+      {drive && (
+        <Link to={`/viewer?drive=${encodeURIComponent(drive.id)}`} className="mt-2 inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold text-white" style={{ background: "var(--color-accent)" }}>
+          See all cameras
+        </Link>
+      )}
     </div>
   )
 }

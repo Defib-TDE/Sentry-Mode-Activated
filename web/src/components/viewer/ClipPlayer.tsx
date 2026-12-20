@@ -173,8 +173,8 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
     const started = performance.now()
     const timer = setInterval(() => {
       const video = document.querySelector("video[data-shown='true']") as HTMLVideoElement | null
-      const startedPlaying = !!video && video.readyState >= 2 && video.currentTime >= 0 && !video.paused
-      if (!signal.aborted && (!startedPlaying || busy()) && performance.now() - started < TELEMETRY_WAIT_MS) return
+      const frontReady = !!video && video.readyState >= 2
+      if (!signal.aborted && !frontReady && performance.now() - started < TELEMETRY_WAIT_MS) return
       clearInterval(timer)
       resolve()
     }, TELEMETRY_CHECK_MS)
@@ -312,6 +312,7 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
           if (eventGlobal !== null) { e.preventDefault(); jumpToEvent() }
           break
         case "Escape":
+          if (document.fullscreenElement) { e.preventDefault(); void document.exitFullscreen(); break }
           if (focused) { e.preventDefault(); setFocused(null) }
           break
       }
@@ -368,6 +369,11 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
         className="shrink-0"
       />}
 
+      {fullscreen && (
+        <button type="button" className="absolute right-3 top-3 z-30 min-h-11 min-w-11 rounded-full bg-black/70 px-3 text-sm text-white" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen() }}>
+          Leave fullscreen
+        </button>
+      )}
       <div className={cn(fullscreen && "absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/80 to-transparent p-2 transition-opacity", fullscreen && !controlsShown && "pointer-events-none opacity-0")}>
       <ControlBar
         player={controls}

@@ -311,10 +311,64 @@ export default function Viewer() {
     />
   )
 
+  const recentDays = (groups.find((group) => group.name === "RecentClips")?.clips ?? []).map((clip) => clip.date).filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day))
+  const selectedDay = selectedClip?.date.slice(0, 10) ?? new URLSearchParams(window.location.search).get("day") ?? recentDays[0] ?? ""
+  const dayIndex = recentDays.indexOf(selectedDay)
+
+  async function openDay(day: string) {
+    if (!recentDays.includes(day)) return
+    setCategory("RecentClips")
+    setSelectedClip(null)
+    const url = new URL(window.location.href)
+    url.searchParams.set("day", day)
+    url.searchParams.delete("drive")
+    window.history.pushState({}, "", url)
+    const res = await fetch(`/api/clips?category=RecentClips&day=${encodeURIComponent(day)}`)
+    const data = (await res.json()) as ClipGroup[]
+    const full = data.find((group) => group.name === "RecentClips")?.clips[0]
+    if (!full) return
+    setGroups((prev) => prev.map((group) => group.name !== "RecentClips" ? group : {
+      ...group,
+      clips: group.clips.map((clip) => clip.date === day ? { ...clip, files: full.files, path: full.path } : clip),
+    }))
+    setSelectedClip({ ...full, date: day })
+    if (window.innerWidth < 768) setPanelOpen(false)
+  }
+
+  useEffect(() => {
+    const onPop = () => {
+      const day = new URLSearchParams(window.location.search).get("day")
+      if (day) void openDay(day)
+    }
+    window.addEventListener("popstate", onPop)
+    return () => window.removeEventListener("popstate", onPop)
+  })
+
+  useEffect(() => {
+    const day = new URLSearchParams(window.location.search).get("day")
+    if (!day || loading || category !== "RecentClips") return
+    if (selectedClip?.date === day && selectedClip.files.length > 0) return
+    void openDay(day)
+  }, [loading, category])
+
+  const dayLabel = selectedDay ? new Date(`${selectedDay}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }) : ""
+
   return (
     <div className="min-h-[320px] flex-1 pb-2 md:pb-3">
       <h1 className="sr-only">Viewer</h1>
       <ViewerHttp2Banner />
+      {category === "RecentClips" && recentDays.length > 0 && (
+        <div className="mb-2 flex items-center gap-2">
+          <button type="button" aria-label="Previous day" disabled={dayIndex < 0 || dayIndex >= recentDays.length - 1} className="min-h-11 min-w-11 rounded-full bg-white/10 px-3 text-sm disabled:opacity-40" onClick={() => void openDay(recentDays[dayIndex + 1])}>Previous day</button>
+          <p className="min-w-0 flex-1 text-center text-sm font-semibold text-slate-100">{dayLabel}</p>
+          <button type="button" aria-label="Next day" disabled={dayIndex <= 0} className="min-h-11 min-w-11 rounded-full bg-white/10 px-3 text-sm disabled:opacity-40" onClick={() => void openDay(recentDays[dayIndex - 1])}>Next day</button>
+          <input aria-label="Footage day" type="date" min={recentDays[recentDays.length - 1]} max={recentDays[0]} value={selectedDay} className="min-h-11 rounded-md bg-white/10 px-2 text-sm text-slate-100" onChange={(event) => {
+            const wanted = event.target.value
+            const day = recentDays.includes(wanted) ? wanted : recentDays.find((item) => item <= wanted) ?? recentDays[recentDays.length - 1]
+            if (day) void openDay(day)
+          }} />
+        </div>
+      )}
       {selectedClip && clipSets.length > 0 ? (
         <ClipPlayer
           key={`${selectedClip.path}:${selectedClip.date}`}
