@@ -138,8 +138,10 @@ export default function ClipsPanel({
                   )}
                 >
                   <div className="flex items-start gap-2">
-                    {category === "Drives" && clip.thumb && (
-                      <video aria-hidden="true" muted playsInline preload="metadata" src={`${clip.path}/${clip.thumb}#t=0.1`} className="h-10 w-14 shrink-0 rounded bg-black object-cover" />
+                    {category === "Drives" && (
+                      clip.thumb
+                        ? <img alt="" loading="lazy" src={clip.thumb} className="h-10 w-14 shrink-0 rounded bg-black object-cover" onError={(event) => { event.currentTarget.style.display = "none" }} />
+                        : <span aria-hidden="true" className="flex h-10 w-14 shrink-0 items-center justify-center rounded bg-white/5 text-[9px] text-slate-500">Drive</span>
                     )}
                     <div className="min-w-0">
                   <div className="text-xs font-medium">{formatClipListLabel(clip.date)}{clip.end && parseClipStamp(clip.end) != null ? ` – ${formatClipClock(parseClipStamp(clip.end)!)}` : ""}</div>

@@ -68,6 +68,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/drives/place-backfill", get(crate::place_backfill::preview).post(crate::place_backfill::run))
         .route("/api/drives/place-backfill/backup", get(crate::place_backfill::download))
         .route("/api/clips/drives", get(crate::clips::get_drive_clips))
+        .route("/api/clips/drive-thumb", get(crate::clips::drive_thumb))
         // Setup
         .route("/api/setup/status", get(crate::setup::get_setup_status))
         .route("/api/setup/config", get(crate::setup::get_setup_config).put(crate::setup::save_setup_config))

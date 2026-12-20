@@ -1,4 +1,4 @@
-const SHELL = "sentryusb-shell-v3"
+const SHELL = "sentryusb-shell-2026.50.28e"
 const APP = ["/", "/offline.html", "/manifest.webmanifest"]
 
 self.addEventListener("install", (event) => {

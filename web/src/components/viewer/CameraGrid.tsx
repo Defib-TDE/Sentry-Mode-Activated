@@ -87,6 +87,7 @@ const CameraVideo = memo(function CameraVideo({ cam, slot, src, shown, register,
   return (
     <video
       ref={ref}
+      data-cam={cam}
       muted
       playsInline
       preload="auto"
@@ -169,6 +170,11 @@ export default function CameraGrid({ player, clipSets, cameras, fit, gap, trigge
               <div className="flex h-full flex-col items-center justify-center gap-1.5 bg-slate-900/80">
                 <PlayArrowIcon className="h-5 w-5 text-slate-500" />
                 <span className="text-[10px] text-slate-500">Tap to play</span>
+              </div>
+            )}
+            {player.failed.has(cam) && (
+              <div className="absolute inset-0 flex items-center justify-center bg-black/80 px-2 text-center text-[11px] text-slate-300">
+                {label} camera did not load
               </div>
             )}
             {!hasFile && (

@@ -35,6 +35,7 @@ const PRELOAD_REGARDLESS_SECONDS = 3
 // A camera with no picture for this long, while the lead camera plays on, is
 // started again rather than left on its loading mark.
 const STUCK_MS = 4000
+const STUCK_TRIES = 4
 
 // Whether a video has a file to play at all (a camera can be missing from a
 // minute, or its file can fail to load).
@@ -79,6 +80,7 @@ export function useClipPlayer({ clipSets, cameras, startWithAll, startAtEnd, onN
   const [active, setActive] = useState<ReadonlySet<string>>(() => new Set(startWithAll ? cameras : [leadCamera]))
   const [focused, setFocused] = useState<string | null>(null)
   const [waiting, setWaiting] = useState<ReadonlySet<string>>(() => new Set())
+  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set())
   // True once the viewer has dropped cameras because the connection lagged.
   const [reduced, setReduced] = useState(false)
   const [aspect, setAspect] = useState<number | null>(null)
@@ -370,6 +372,11 @@ export function useClipPlayer({ clipSets, cameras, startWithAll, startAtEnd, onN
           // waits twice as long, in case the connection is simply slow.
           const record = stuck.current.get(follower) ?? { since: now, tries: 0 }
           stuck.current.set(follower, record)
+          if (record.tries >= STUCK_TRIES) {
+            const cam = follower.dataset.cam
+            if (cam) setFailed((prev) => prev.has(cam) ? prev : new Set(prev).add(cam))
+            continue
+          }
           if (now - record.since >= STUCK_MS * 2 ** record.tries) {
             stuck.current.set(follower, { since: now, tries: record.tries + 1 })
             follower.load()
@@ -428,6 +435,7 @@ export function useClipPlayer({ clipSets, cameras, startWithAll, startAtEnd, onN
     focused,
     setFocused,
     waiting,
+    failed,
     aspect,
     togglePlay,
     skip,
