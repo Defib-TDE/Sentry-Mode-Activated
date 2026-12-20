@@ -9,12 +9,6 @@ interface DriveClip {
   files: string[]
 }
 
-function stampMs(stamp: string): number {
-  const match = stamp.match(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})$/)
-  if (!match) return Number.NaN
-  return Date.UTC(+match[1], +match[2] - 1, +match[3], +match[4], +match[5], +match[6])
-}
-
 /** Small front-camera player for one trip. The rest of the cameras wait until the full viewer. */
 export function TripPlayer({ startTime, endTime, onClose }: { startTime: string; endTime: string; onClose: () => void }) {
   const [drive, setDrive] = useState<DriveClip | null | undefined>(undefined)
@@ -22,17 +16,12 @@ export function TripPlayer({ startTime, endTime, onClose }: { startTime: string;
 
   useEffect(() => {
     let stop = false
-    fetch("/api/clips/drives")
+    const query = new URLSearchParams({ match_start: startTime, match_end: endTime })
+    fetch(`/api/clips/drives?${query}`)
       .then((res) => res.ok ? res.json() : null)
-      .then((body: { drives?: DriveClip[] } | null) => {
+      .then((body: { drive?: DriveClip | null } | null) => {
         if (stop) return
-        const start = Date.parse(startTime)
-        const end = Date.parse(endTime)
-        const match = (body?.drives ?? []).find((item) => {
-          const from = stampMs(item.start)
-          const to = stampMs(item.end) + 60_000
-          return Number.isFinite(from) && from <= end && to >= start
-        }) ?? null
+        const match = body?.drive ?? null
         setDrive(match)
         const front = match?.files.find((file) => file.endsWith("-front.mp4"))
         setSrc(front && match ? `${match.path}/${front}` : null)

@@ -31,6 +31,7 @@ import {
   formatTempC,
 } from "@/lib/drive-format"
 import type { DriveDetail as DriveDetailType } from "@/types/drives"
+import { TripPlayer } from "@/components/drives/TripPlayer"
 import { DriveMap } from "@/components/drives/DriveMap"
 import { DriveScrubber } from "@/components/drives/DriveScrubber"
 import { BatteryLevelIcon } from "@/components/drives/BatteryLevelIcon"
@@ -110,6 +111,7 @@ function DriveDetailContent({ drive, onSaveTags }: DriveDetailContentProps) {
     }
   }, [])
   const [showFsdEvents, setShowFsdEvents] = useState(true)
+  const [footageOpen, setFootageOpen] = useState(true)
   const hasFsdEvents = (drive.fsdEvents ?? []).length > 0
 
   // Per-sample battery time-series for the playback info card on the
@@ -206,6 +208,13 @@ function DriveDetailContent({ drive, onSaveTags }: DriveDetailContentProps) {
 
   return (
     <>
+      {footageOpen && drive.endTime && (
+        <TripPlayer startTime={drive.startTime} endTime={drive.endTime} onClose={() => setFootageOpen(false)} />
+      )}
+      <div className="mt-3">
+        <button type="button" className="min-h-11 rounded-full bg-white/10 px-3 text-sm text-slate-100" onClick={() => setFootageOpen(true)}>Play footage</button>
+      </div>
+
       <div className="flex items-start justify-between gap-3">
         <h1 className="text-2xl font-semibold text-slate-100 sm:text-3xl">
           {drive.summon ? "Summon to" : "Drive to"} {title}

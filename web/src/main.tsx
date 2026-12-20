@@ -20,7 +20,22 @@ import { DeveloperWatermark } from "./components/layout/DeveloperBuild"
 
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch(() => {})
+    navigator.serviceWorker.register("/sw.js").then((registration) => {
+      registration.addEventListener("updatefound", () => {
+        const worker = registration.installing
+        worker?.addEventListener("statechange", () => {
+          if (worker.state === "installed" && navigator.serviceWorker.controller) {
+            const banner = document.createElement("button")
+            banner.type = "button"
+            banner.textContent = "Updated, reload"
+            banner.className = "fixed bottom-20 left-1/2 z-[900] min-h-11 -translate-x-1/2 rounded-full bg-blue-500 px-4 text-sm font-semibold text-white"
+            banner.onclick = () => window.location.reload()
+            document.body.append(banner)
+          }
+        })
+      })
+      void registration.update()
+    }).catch(() => {})
   })
 }
 

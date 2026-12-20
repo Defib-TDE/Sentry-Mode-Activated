@@ -145,6 +145,8 @@ test('Viewer plays every camera on a wide screen, and the cameras button switche
     await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent?.includes('Nov 14'))!.click())
     // Pillars on top, repeaters below, the front camera in the middle.
     assert.deepEqual([...container.querySelectorAll('[data-camera]')].map(t => t.getAttribute('data-camera')), ['left_pillar', 'front', 'right_pillar', 'left_repeater', 'back', 'right_repeater'])
+    assert.deepEqual(playing(), ['front'])
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 900)) })
     assert.equal(playing().length, 6)
     // Each camera keeps two players for the whole clip: one showing, one spare for the next minute.
     assert.equal(container.querySelectorAll('video').length, 12)

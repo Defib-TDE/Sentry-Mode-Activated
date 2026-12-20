@@ -4,7 +4,8 @@ use std::path::Path;
 
 use axum::Json;
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
 use crate::router::AppState;
@@ -328,9 +329,25 @@ fn drive_markers(start: &str, end: &str) -> Vec<serde_json::Value> {
     markers
 }
 
+#[derive(Deserialize)]
+pub struct DriveClipParams {
+    limit: Option<usize>,
+    before: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    min_minutes: Option<u32>,
+    match_start: Option<String>,
+    match_end: Option<String>,
+}
+
+fn wall_key(value: &str) -> Option<String> {
+    let digits: String = value.chars().filter(|c| c.is_ascii_digit()).collect();
+    (digits.len() >= 14).then(|| digits[..14].to_string())
+}
+
 /// Driving footage grouped into drives. A new drive starts after five minutes
 /// with no clip. Read-only: clips are not moved.
-pub async fn get_drive_clips() -> (StatusCode, Json<serde_json::Value>) {
+pub async fn get_drive_clips(Query(params): Query<DriveClipParams>) -> (StatusCode, Json<serde_json::Value>) {
     let root = std::path::Path::new(TESLACAM_DIR).join("RecentClips");
     let mut stamps: Vec<(String, String, Vec<String>)> = Vec::new();
     for day in enumerate_event_dirs(&root) {
@@ -362,7 +379,79 @@ pub async fn get_drive_clips() -> (StatusCode, Json<serde_json::Value>) {
     }
     if !current.is_empty() { drives.push(drive_entry(&current)); }
     drives.reverse();
-    (StatusCode::OK, Json(serde_json::json!({ "drives": drives })))
+    if let (Some(start), Some(end)) = (params.match_start.as_deref(), params.match_end.as_deref()) {
+        let start_key = wall_key(start);
+        let end_key = wall_key(end);
+        let found = drives.into_iter().find(|drive| {
+            let from = drive.get("start").and_then(|v| v.as_str()).and_then(wall_key);
+            let to = drive.get("end").and_then(|v| v.as_str()).and_then(wall_key);
+            match (from, to, start_key.clone(), end_key.clone()) {
+                (Some(from), Some(to), Some(start_key), Some(end_key)) => {
+                    let to_end = chrono::NaiveDateTime::parse_from_str(&to, "%Y%m%d%H%M%S")
+                        .ok()
+                        .map(|time| (time + chrono::Duration::seconds(60)).format("%Y%m%d%H%M%S").to_string())
+                        .unwrap_or(to);
+                    from <= end_key && to_end >= start_key
+                }
+                _ => false,
+            }
+        });
+        return (StatusCode::OK, Json(serde_json::json!({ "drive": found })));
+    }
+    drives.retain(|drive| {
+        let start = drive.get("start").and_then(|v| v.as_str()).unwrap_or("");
+        let day = start.get(..10).unwrap_or("");
+        let minutes = drive.get("minutes").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        params.from.as_deref().is_none_or(|from| day >= from)
+            && params.to.as_deref().is_none_or(|to| day <= to)
+            && params.min_minutes.is_none_or(|min| minutes >= min)
+            && params.before.as_deref().is_none_or(|before| start < before)
+    });
+    let limit = params.limit.unwrap_or(20).clamp(1, 40);
+    let has_more = drives.len() > limit;
+    drives.truncate(limit);
+    (StatusCode::OK, Json(serde_json::json!({ "drives": drives, "hasMore": has_more })))
+}
+
+/// A small JPEG for one drive, cached under /mutable. The footage file is only read.
+pub async fn drive_thumb(Query(params): Query<std::collections::HashMap<String, String>>) -> Response {
+    let Some(stamp) = params.get("drive").cloned() else {
+        return crate::json_error(StatusCode::BAD_REQUEST, "Name the drive.").into_response();
+    };
+    if stamp.len() != 19 || !stamp.chars().all(|c| c.is_ascii_digit() || c == '-' || c == '_') {
+        return crate::json_error(StatusCode::BAD_REQUEST, "That drive is not usable.").into_response();
+    }
+    let cache = std::path::PathBuf::from(sentryusb_config::mutable_dir()).join("sentryusb-drive-thumbs").join(format!("{stamp}.jpg"));
+    if !cache.is_file() {
+        let source = find_front_clip(&stamp);
+        let Some(source) = source else {
+            return crate::json_error(StatusCode::NOT_FOUND, "No front camera for that drive.").into_response();
+        };
+        if let Some(dir) = cache.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let made = tokio::process::Command::new("ffmpeg")
+            .args(["-y", "-ss", "0.1", "-i"])
+            .arg(&source)
+            .args(["-frames:v", "1", "-vf", "scale=160:-2"])
+            .arg(&cache)
+            .output()
+            .await;
+        if !matches!(made, Ok(output) if output.status.success() && cache.is_file()) {
+            let _ = std::fs::remove_file(&cache);
+            return crate::json_error(StatusCode::NOT_FOUND, "No thumbnail for that drive.").into_response();
+        }
+    }
+    match std::fs::read(&cache) {
+        Ok(bytes) => (StatusCode::OK, [(header::CONTENT_TYPE, "image/jpeg")], bytes).into_response(),
+        Err(_) => crate::json_error(StatusCode::NOT_FOUND, "No thumbnail for that drive.").into_response(),
+    }
+}
+
+fn find_front_clip(stamp: &str) -> Option<std::path::PathBuf> {
+    let day = stamp.get(..10)?;
+    let path = std::path::Path::new(TESLACAM_DIR).join("RecentClips").join(day).join(format!("{stamp}-front.mp4"));
+    path.is_file().then_some(path)
 }
 
 fn drive_entry(parts: &[(String, Vec<String>)]) -> serde_json::Value {
@@ -371,7 +460,6 @@ fn drive_entry(parts: &[(String, Vec<String>)]) -> serde_json::Value {
     let files: Vec<String> = parts.iter().flat_map(|p| p.1.clone()).collect();
     let miles = drive_miles(&start, &end);
     let markers = drive_markers(&start, &end);
-    let thumb = files.iter().find(|file| file.ends_with("-front.mp4")).cloned();
     serde_json::json!({
         "id": start,
         "start": start,
@@ -381,7 +469,7 @@ fn drive_entry(parts: &[(String, Vec<String>)]) -> serde_json::Value {
         "files": files,
         "distance_mi": miles,
         "markers": markers,
-        "thumb": thumb,
+        "thumb": format!("/api/clips/drive-thumb?drive={start}"),
     })
 }
 

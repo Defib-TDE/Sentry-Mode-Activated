@@ -7,10 +7,18 @@ import ViewerNotice from "@/components/viewer/ViewerNotice"
 import { useArchiving } from "@/hooks/useArchiving"
 import type { ClipSet } from "@/hooks/useClipPlayer"
 import type { ClipEntry, ClipGroup } from "@/lib/api"
-import { parseClipStamp } from "@/lib/clipTime"
+import { parseClipStamp, parseDriveTime } from "@/lib/clipTime"
 
 function parseClipStampSafe(stamp: string): number {
   return parseClipStamp(stamp) ?? Number.NaN
+}
+
+function driveListQuery(from: string, to: string, min: number): string {
+  const query = new URLSearchParams({ limit: "20" })
+  if (from) query.set("from", from)
+  if (to) query.set("to", to)
+  if (min > 0) query.set("min_minutes", String(min))
+  return query.toString()
 }
 
 const CLIPS_PAGE_SIZE = 20
@@ -19,7 +27,8 @@ const CLIPS_PAGE_SIZE = 20
 function groupByTimestamp(files: string[], basePath: string): ClipSet[] {
   const map = new Map<string, Record<string, string>>()
   for (const f of files) {
-    const match = f.match(/^(.+)-(front|back|left_repeater|right_repeater|left_pillar|right_pillar)\.mp4$/)
+    const base = f.split("/").pop() ?? f
+    const match = base.match(/^(.+)-(front|back|left_repeater|right_repeater|left_pillar|right_pillar)\.mp4$/)
     if (!match) continue
     const [, ts, cam] = match
     if (!map.has(ts)) map.set(ts, {})
@@ -74,20 +83,21 @@ export default function Viewer() {
   useEffect(() => {
     const controller = new AbortController()
     const summary = category === "RecentClips" ? "&summary=1" : ""
-    const url = category === "Drives" ? "/api/clips/drives" : `/api/clips?category=${category}&limit=${CLIPS_PAGE_SIZE}${summary}`
+    const driveQuery = category === "Drives" ? driveListQuery(driveFrom, driveTo, driveMin) : ""
+    const url = category === "Drives" ? `/api/clips/drives?${driveQuery}` : `/api/clips?category=${category}&limit=${CLIPS_PAGE_SIZE}${summary}`
     fetch(url, { signal: controller.signal })
       .then((r) => r.json())
       .then((data: ClipGroup[] | { drives: { id: string; start: string; end: string; minutes: number; path: string; files: string[]; distance_mi?: number | null; markers?: ClipEntry["markers"]; thumb?: string }[] }) => {
         if (controller.signal.aborted) return
         const groupsNext: ClipGroup[] = category === "Drives"
-          ? [{ name: "Drives", clips: ("drives" in data ? data.drives : []).map((drive) => ({ date: drive.start, end: drive.end, path: drive.path, files: drive.files, minutes: drive.minutes, distanceMi: drive.distance_mi, markers: drive.markers, thumb: drive.thumb })) }]
+          ? [{ name: "Drives", hasMore: "hasMore" in data ? Boolean((data as { hasMore?: boolean }).hasMore) : false, clips: ("drives" in data ? data.drives : []).map((drive) => ({ date: drive.start, end: drive.end, path: drive.path, files: drive.files, minutes: drive.minutes, distanceMi: drive.distance_mi, markers: drive.markers, thumb: drive.thumb })) }]
           : data as ClipGroup[]
         setGroups((prev) => [...prev.filter((g) => g.name !== category), ...groupsNext])
         setLoading(false)
       })
       .catch(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [category])
+  }, [category, driveFrom, driveTo, driveMin])
 
   function loadMoreClips() {
     const group = groups.find((g) => g.name === category)
@@ -95,10 +105,15 @@ export default function Viewer() {
     if (!group?.hasMore || !lastClip) return
     setLoadingMore(true)
     const summary = category === "RecentClips" ? "&summary=1" : ""
-    fetch(`/api/clips?category=${category}&limit=${CLIPS_PAGE_SIZE}&before=${encodeURIComponent(lastClip.date)}${summary}`)
+    const url = category === "Drives"
+      ? `/api/clips/drives?${driveListQuery(driveFrom, driveTo, driveMin)}&before=${encodeURIComponent(lastClip.date)}`
+      : `/api/clips?category=${category}&limit=${CLIPS_PAGE_SIZE}&before=${encodeURIComponent(lastClip.date)}${summary}`
+    fetch(url)
       .then((r) => r.json())
-      .then((data: ClipGroup[]) => {
-        const more = data.find((g) => g.name === category)
+      .then((data: ClipGroup[] | { drives: { start: string; end: string; minutes: number; path: string; files: string[]; distance_mi?: number | null; markers?: ClipEntry["markers"]; thumb?: string }[]; hasMore?: boolean }) => {
+        const more = category === "Drives" && "drives" in data
+          ? { name: "Drives", hasMore: Boolean(data.hasMore), clips: data.drives.map((drive) => ({ date: drive.start, end: drive.end, path: drive.path, files: drive.files, minutes: drive.minutes, distanceMi: drive.distance_mi, markers: drive.markers, thumb: drive.thumb })) }
+          : (data as ClipGroup[]).find((g) => g.name === category)
         if (more) {
           setGroups((prev) => prev.map((g) => (
             g.name === category ? { ...g, clips: [...g.clips, ...more.clips], hasMore: more.hasMore } : g
@@ -229,8 +244,8 @@ export default function Viewer() {
         for (const clip of drives) {
           const from = parseClipStampSafe(clip.date)
           const match = (body?.drives ?? []).find((drive) => {
-            const start = Date.parse(drive.startTime)
-            const end = Date.parse(drive.endTime)
+            const start = parseDriveTime(drive.startTime) ?? Number.NaN
+            const end = parseDriveTime(drive.endTime) ?? Number.NaN
             return Number.isFinite(from) && Number.isFinite(start) && from <= end && from + (clip.minutes ?? 1) * 60_000 >= start
           })
           if (match) next[clip.date] = match.id
@@ -296,6 +311,7 @@ export default function Viewer() {
           onDismissArchiving={hideNotice}
           onPrevDrive={category === "Drives" && driveIndex >= 0 && driveIndex < driveList.length - 1 ? () => void selectClip(driveList[driveIndex + 1]) : undefined}
           onNextDrive={category === "Drives" && driveIndex > 0 ? () => void selectClip(driveList[driveIndex - 1]) : undefined}
+          startAtBeginning={category === "Drives"}
         />
       ) : (
         <div className="relative flex h-full items-center justify-center overflow-hidden rounded-lg bg-black/40">

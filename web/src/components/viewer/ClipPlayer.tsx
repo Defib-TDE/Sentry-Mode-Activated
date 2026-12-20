@@ -109,12 +109,14 @@ interface ClipPlayerProps {
   onDismissArchiving?: () => void
   onPrevDrive?: () => void
   onNextDrive?: () => void
+  /** Drives open at the first minute. Recent clips still open at the end. */
+  startAtBeginning?: boolean
 }
 
 // The player for one clip: the cameras filling the space at their true
 // shape, cards floating over them, and one row of controls underneath.
 // Mounted afresh for each clip.
-export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownloadMinute, onDownloadHour, panel, onPlay, archiving = null, onDismissArchiving, onPrevDrive, onNextDrive }: ClipPlayerProps) {
+export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownloadMinute, onDownloadHour, panel, onPlay, archiving = null, onDismissArchiving, onPrevDrive, onNextDrive, startAtBeginning = false }: ClipPlayerProps) {
   const hasPillars = useMemo(
     () => clipSets.some((set) => "left_pillar" in set.cameras || "right_pillar" in set.cameras),
     [clipSets],
@@ -123,9 +125,18 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
 
   const nearEnd = useRef<(next: number) => void>(() => {})
   const onNearEnd = useCallback((next: number) => nearEnd.current(next), [])
-  const [startWithAll] = useState(startsWithAllCameras)
-  const startAtEnd = !clip.event && clipSets.length > 2
+  const [wantAll] = useState(startsWithAllCameras)
+  // Front camera first. The other cameras join after the front picture is up,
+  // so opening a drive does not start six downloads at once.
+  const [startWithAll] = useState(false)
+  const startAtEnd = !startAtBeginning && !clip.event && clipSets.length > 2
   const player = useClipPlayer({ clipSets, cameras, startWithAll, startAtEnd, onNearEnd })
+  const showAllCameras = player.setAllCameras
+  useEffect(() => {
+    if (!wantAll) return
+    const timer = window.setTimeout(() => showAllCameras(true), 800)
+    return () => window.clearTimeout(timer)
+  }, [wantAll, showAllCameras])
   const { clock, segment, focused, setFocused, skip, seekToGlobal, durations, playing } = player
   const playerToggle = player.togglePlay
   const togglePlay = useCallback(() => {

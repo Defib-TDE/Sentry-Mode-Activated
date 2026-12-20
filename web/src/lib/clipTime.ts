@@ -15,6 +15,18 @@ const DAY = /^(\d{4})-(\d{2})-(\d{2})$/
  * null when the text is not one. The result is only meaningful to the
  * formatters in this file.
  */
+/**
+ * Wall-clock milliseconds for a drive time from `/api/drives`
+ * (`2026-12-19T20:06:00` or with milliseconds). Those strings are the car's
+ * local time with no zone, the same clock as a TeslaCam file stamp. Parsing
+ * them with `Date.parse` would apply the browser's zone and miss the clip.
+ */
+export function parseDriveTime(value: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})/.exec(value)
+  if (!match) return null
+  return parseClipStamp(`${match[1]}-${match[2]}-${match[3]}_${match[4]}-${match[5]}-${match[6]}`)
+}
+
 export function parseClipStamp(stamp: string): number | null {
   const match = STAMP.exec(stamp)
   if (!match) return null

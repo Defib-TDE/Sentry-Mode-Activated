@@ -8,11 +8,20 @@ import {
   formatClipDay,
   formatClipListLabel,
   parseClipStamp,
+  parseDriveTime,
 } from "./clipTime.ts"
 
 // Intl separates the time from AM/PM with a narrow no-break space.
 const NARROW_SPACES = new RegExp(`[${String.fromCharCode(0x202f, 0xa0)}]`, "g")
 const plain = (text: string) => text.replace(NARROW_SPACES, " ")
+
+test("a drive time and a clip stamp name the same wall-clock moment", () => {
+  const clip = parseClipStamp("2026-12-19_20-06-00")
+  const drive = parseDriveTime("2026-12-19T20:06:00.000")
+  assert.equal(drive, clip)
+  assert.equal(parseDriveTime("2026-12-19T20:52:11"), parseClipStamp("2026-12-19_20-52-11"))
+  assert.equal(parseDriveTime("not a time"), null)
+})
 
 test("a Tesla timestamp is read as the car's wall-clock time", () => {
   const ms = parseClipStamp("2026-11-09_14-19-41")
