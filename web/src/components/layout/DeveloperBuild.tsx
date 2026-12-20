@@ -10,6 +10,9 @@ const REPEATS = 140
 export function DeveloperWatermark() {
   const { developerBuild, version, deviceMark } = useBuildInfo()
   if (!developerBuild) return null
+  try {
+    if (typeof localStorage === "undefined" || localStorage.getItem("sentryusb-dev-watermark") !== "1") return null
+  } catch { return null }
   const text = watermarkText(version, deviceMark)
   return (
     <div aria-hidden="true" data-developer-watermark="" className="fixed inset-0 z-[2147483000] select-none overflow-hidden"

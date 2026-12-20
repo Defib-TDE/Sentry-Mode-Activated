@@ -155,7 +155,9 @@ export default function ClipsPanel({
                   <div className="text-xs font-medium">{formatClipListLabel(clip.date)}{clip.end && parseClipStamp(clip.end) != null ? ` – ${formatClipClock(parseClipStamp(clip.end)!)}` : ""}</div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                     <span className="text-[10px] text-slate-500">
-                      {clip.minutes != null && clip.minutes > 0
+                      {clip.parked
+                        ? "Parked"
+                        : clip.minutes != null && clip.minutes > 0
                         ? `${clip.minutes} min`
                         : clip.files.length > 0
                           ? `${clip.files.length} files`
@@ -190,7 +192,7 @@ export default function ClipsPanel({
                   </div>
                 </button>
                 {category === "Drives" && clip.tripId != null && (
-                  <a href={`/drives/${clip.tripId}`} className="px-2.5 text-[10px] text-blue-300">Open trip</a>
+                  <a href={`/trips/${clip.tripId}`} className="px-2.5 text-[10px] text-blue-300">Open trip</a>
                 )}
                 {/* Recent clips are rotated by the car and grouped by day here;
                     there is no folder of their own to delete. */}

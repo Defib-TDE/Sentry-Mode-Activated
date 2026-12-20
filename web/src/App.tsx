@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, lazy, Suspense } from "react"
-import { BrowserRouter, Routes, Route, Outlet } from "react-router-dom"
+import { BrowserRouter, Routes, Route, Outlet, Navigate, useParams } from "react-router-dom"
 import { LibraryTabs, TripsTabs } from "@/components/layout/SectionTabs"
 import { ProgressActivityIcon, WarningIcon } from "@/components/icons"
 import { AppShell } from "@/components/layout/AppShell"
@@ -310,13 +310,15 @@ function AppContent() {
             </Route>
             <Route path="/logs" element={<Logs />} />
             <Route element={<TripsFrame />}>
-              <Route path="/drives" element={<Drives />} />
+              <Route path="/trips" element={<Drives />} />
+              <Route path="/drives" element={<Navigate to="/trips" replace />} />
               <Route path="/charging" element={<Charging />} />
               <Route path="/charging/:id" element={<ChargeSessionDetail />} />
               <Route path="/fsd" element={<FSDAnalytics />} />
               <Route path="/safety" element={<SafetyScore />} />
             </Route>
-            <Route path="/drives/:id" element={<DriveDetail />} />
+            <Route path="/trips/:id" element={<DriveDetail />} />
+            <Route path="/drives/:id" element={<TripRedirect />} />
             <Route path="/support" element={<Support />} />
             <Route path="/terminal" element={<Terminal />} />
             <Route path="/community" element={<Community />} />
@@ -362,6 +364,11 @@ function LibraryFrame() {
       <Outlet />
     </>
   )
+}
+
+function TripRedirect() {
+  const { id } = useParams()
+  return <Navigate to={`/trips/${encodeURIComponent(id ?? "")}`} replace />
 }
 
 function RouteFallback() {

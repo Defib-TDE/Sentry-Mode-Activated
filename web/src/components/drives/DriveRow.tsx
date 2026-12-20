@@ -37,7 +37,7 @@ export function DriveRow({
       onToggleSelected(drive.id)
       return
     }
-    navigate(`/drives/${encodeURIComponent(drive.startTime)}`)
+    navigate(`/trips/${encodeURIComponent(drive.startTime)}`)
   }
 
   const originLabel = drive.startLocation ?? formatGps(drive.startPoint) ?? "Unknown origin"

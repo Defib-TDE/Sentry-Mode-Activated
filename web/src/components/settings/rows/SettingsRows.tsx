@@ -159,7 +159,7 @@ function BoundRow(props: RowProps & { settingKey: string }) {
   const meta = settingMeta(props.settingKey)
   return (
     <RowBody {...props} changed={props.changed ?? staged} tags={<>
-      {meta.kind === "setup" && <RestartTag />}
+      {meta.kind === "setup" && props.settingKey !== "WEB_USERNAME" && props.settingKey !== "WEB_PASSWORD" && <RestartTag />}
       {meta.destructive && <ErasesDriveTag />}
       {props.tags}
     </>} />

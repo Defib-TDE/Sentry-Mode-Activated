@@ -35,6 +35,8 @@ async function render(reply: unknown) {
 }
 
 test("a developer build is watermarked on every page and its version shows in amber", async () => {
+  const store = new Map<string, string>([["sentryusb-dev-watermark", "1"]])
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => { store.set(key, value) }, removeItem: (key: string) => { store.delete(key) } } })
   const page = await render({ version: "2026.49.5d", developer_build: true, device_mark: "3878" })
   assert.equal(page.labelText, "2026.49.5d")
   assert.match(page.labelClass, /text-amber-300/)

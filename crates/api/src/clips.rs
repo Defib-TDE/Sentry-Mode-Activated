@@ -386,7 +386,7 @@ fn drive_fingerprint(root: &std::path::Path) -> String {
             }
         }
     }
-    format!("{count}-{newest}")
+    format!("v2-{count}-{newest}")
 }
 
 fn drive_cache_path() -> std::path::PathBuf {
@@ -446,6 +446,7 @@ pub async fn get_drive_clips(Query(params): Query<DriveClipParams>) -> (StatusCo
         if ts.is_some() { last = ts; }
     }
     if !current.is_empty() { drives.push(drive_entry(&current)); }
+    drives = split_parked(drives);
     drives.reverse();
     write_drive_cache(&fingerprint, &drives);
     page_drives(drives, &params)
@@ -463,7 +464,7 @@ fn page_drives(mut drives: Vec<serde_json::Value>, params: &DriveClipParams) -> 
     drives.retain(|drive| {
         let start = drive.get("start").and_then(|v| v.as_str()).unwrap_or("");
         let day = start.get(..10).unwrap_or("");
-        let minutes = drive.get("minutes").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        let minutes = drive.get("driving_minutes").and_then(|v| v.as_u64()).or_else(|| drive.get("minutes").and_then(|v| v.as_u64())).unwrap_or(0) as u32;
         params.from.as_deref().is_none_or(|from| day >= from)
             && params.to.as_deref().is_none_or(|to| day <= to)
             && params.min_minutes.is_none_or(|min| minutes >= min)
@@ -473,6 +474,72 @@ fn page_drives(mut drives: Vec<serde_json::Value>, params: &DriveClipParams) -> 
     let has_more = drives.len() > limit;
     drives.truncate(limit);
     (StatusCode::OK, Json(serde_json::json!({ "drives": drives, "hasMore": has_more })))
+}
+
+/// Split a footage group where telemetry says the car stayed in Park.
+/// A minute with no telemetry stays with the span around it.
+fn split_parked(drives: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
+    let samples = odometer_samples();
+    let mut out = Vec::new();
+    for drive in drives {
+        let files = drive.get("files").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        let mut stamps: Vec<String> = files.iter().filter_map(|file| {
+            let name = file.as_str()?.rsplit('/').next()?;
+            clip_stamp(name).map(str::to_string)
+        }).collect();
+        stamps.sort();
+        stamps.dedup();
+        if stamps.is_empty() || samples.is_empty() {
+            out.push(drive);
+            continue;
+        }
+        let mut run: Vec<String> = Vec::new();
+        let mut run_parked: Option<bool> = None;
+        let flush = |run: &mut Vec<String>, parked: Option<bool>, out: &mut Vec<serde_json::Value>| {
+            if run.is_empty() { return; }
+            let parts: Vec<(String, Vec<String>)> = run.iter().map(|stamp| {
+                let mine: Vec<String> = files.iter().filter_map(|file| file.as_str()).filter(|file| file.rsplit('/').next().and_then(clip_stamp) == Some(stamp.as_str())).map(str::to_string).collect();
+                (stamp.clone(), mine)
+            }).collect();
+            let mut entry = drive_entry(&parts);
+            let driving = if parked == Some(true) { 0 } else { parts.len() as u64 };
+            entry["parked"] = serde_json::json!(parked == Some(true));
+            entry["driving_minutes"] = serde_json::json!(driving);
+            out.push(entry);
+            run.clear();
+        };
+        for stamp in stamps {
+            let parked = minute_parked(&stamp, &samples);
+            if let (Some(prev), Some(now)) = (run_parked, parked) {
+                if prev != now {
+                    flush(&mut run, run_parked, &mut out);
+                }
+            }
+            if parked.is_some() { run_parked = parked; }
+            run.push(stamp);
+        }
+        flush(&mut run, run_parked, &mut out);
+    }
+    out
+}
+
+fn odometer_samples() -> Vec<(i64, f64)> {
+    let path = std::path::Path::new(sentryusb_drives::DEFAULT_DB_PATH);
+    if !path.is_file() { return Vec::new(); }
+    let Ok(conn) = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return Vec::new() };
+    let Ok(mut stmt) = conn.prepare("SELECT ts, odometer_mi FROM telemetry_samples WHERE odometer_mi IS NOT NULL ORDER BY ts") else { return Vec::new() };
+    let Ok(rows) = stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, f64>(1)?))) else { return Vec::new() };
+    rows.flatten().collect()
+}
+
+fn minute_parked(stamp: &str, samples: &[(i64, f64)]) -> Option<bool> {
+    let start = stamp_local_unix(stamp)?;
+    let end = start + 60;
+    let window: Vec<f64> = samples.iter().filter(|(ts, _)| *ts >= start && *ts <= end).map(|(_, miles)| *miles).collect();
+    if window.len() < 2 { return None; }
+    let min = window.iter().copied().fold(f64::MAX, f64::min);
+    let max = window.iter().copied().fold(f64::MIN, f64::max);
+    Some(max - min <= 0.01)
 }
 
 /// A small JPEG for one drive, cached under /mutable. The footage file is only read.
@@ -1044,6 +1111,17 @@ mod sample_time_tests {
         let scan = scan((0..600).collect(), 1800);
         assert_eq!(sample_time(&scan, None, 0, 60.0), 0.0);
         assert!((sample_time(&scan, None, 599, 60.0) - 599.0 / 30.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_parked_minute_is_one_whose_odometer_does_not_move() {
+        let samples = vec![(100, 10.0), (130, 10.0), (200, 10.0), (230, 10.4)];
+        assert_eq!(super::minute_parked("2026-01-01_00-00-00", &samples), None);
+        let start = super::stamp_local_unix("2026-01-01_00-01-40").unwrap();
+        let still = vec![(start + 5, 4.0), (start + 40, 4.0)];
+        let moved = vec![(start + 5, 4.0), (start + 40, 4.2)];
+        assert_eq!(super::minute_parked("2026-01-01_00-01-40", &still), Some(true));
+        assert_eq!(super::minute_parked("2026-01-01_00-01-40", &moved), Some(false));
     }
 
     #[test]

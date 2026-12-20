@@ -152,6 +152,7 @@ export interface ClipEntry {
   context?: { locked?: boolean | null; door_open?: boolean | null }
   /** Set on a Recent day summary. File names load when the day is opened. */
   minutes?: number
+  parked?: boolean
   sentry?: number
   saved?: number
   /** Drive end stamp, when this row is a drive. */
