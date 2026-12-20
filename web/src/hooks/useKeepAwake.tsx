@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react"
 import { preferencesChanged, readPreference } from "@/lib/preferences"
+import { videoIsLoading } from "@/lib/videoPriority"
 
 interface KeepAwakeStatus {
   state: "idle" | "pending" | "active"
@@ -75,7 +76,7 @@ export function KeepAwakeProvider({ children }: { children: React.ReactNode }) {
     let stopped = false
     let inFlight = false
     async function poll() {
-      if (document.hidden || inFlight || busy.current) return
+      if (document.hidden || inFlight || busy.current || videoIsLoading()) return
       inFlight = true
       const version = mutation.current
       try {

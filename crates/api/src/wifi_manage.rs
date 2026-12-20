@@ -79,7 +79,8 @@ pub async fn networks() -> Json<serde_json::Value> {
         "signal": link.signal,
         "band": link.band,
         "state": link.state,
-        "networks": nearby().await,
+        "networks": [],
+        "scan": "pending",
         "saved": saved_networks().await,
     }))
 }
@@ -292,6 +293,10 @@ async fn current_ssid() -> Option<String> {
         let (active, ssid) = line.split_once(':')?;
         (active == "yes" && !ssid.is_empty()).then(|| ssid.to_string())
     })
+}
+
+pub async fn scan() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "networks": nearby().await, "scan": "done" }))
 }
 
 async fn nearby() -> Vec<serde_json::Value> {

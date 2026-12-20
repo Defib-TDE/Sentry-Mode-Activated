@@ -7,6 +7,7 @@ import { eventCamera, eventPosition } from "@/lib/clipEvent"
 import { clipMomentMs, formatClipClock, formatClipDate, formatClipDay, parseEventTime } from "@/lib/clipTime"
 import { useClockValue, type PlaybackClock } from "@/lib/playbackClock"
 import { cn } from "@/lib/utils"
+import { setVideoLoading } from "@/lib/videoPriority"
 import CameraGrid from "./CameraGrid"
 import { formatEventReason } from "./clipEvents"
 import ControlBar from "./ControlBar"
@@ -131,11 +132,27 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
   const [startWithAll] = useState(false)
   const startAtEnd = false
   const player = useClipPlayer({ clipSets, cameras, startWithAll, startAtEnd, onNearEnd })
+  useEffect(() => {
+    setVideoLoading(true)
+    const timer = window.setInterval(() => {
+      const video = document.querySelector("video[data-shown='true']") as HTMLVideoElement | null
+      if (video && video.readyState >= 2) setVideoLoading(false)
+    }, 250)
+    return () => { window.clearInterval(timer); setVideoLoading(false) }
+  }, [clip.path, clip.date])
   const showAllCameras = player.setAllCameras
   useEffect(() => {
     if (!wantAll) return
-    const timer = window.setTimeout(() => showAllCameras(true), 800)
-    return () => window.clearTimeout(timer)
+    const started = performance.now()
+    const timer = window.setInterval(() => {
+      const video = document.querySelector("video[data-shown='true']") as HTMLVideoElement | null
+      const frontReady = !!video && video.readyState >= 2
+      if (frontReady || performance.now() - started > 4000) {
+        window.clearInterval(timer)
+        showAllCameras(true)
+      }
+    }, 200)
+    return () => window.clearInterval(timer)
   }, [wantAll, showAllCameras])
   const { clock, segment, focused, setFocused, skip, seekToGlobal, durations, playing } = player
   const playerToggle = player.togglePlay
