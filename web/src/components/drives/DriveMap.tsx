@@ -18,6 +18,8 @@ interface DriveMapProps {
   metric?: boolean
   // Battery samples use latest-at-or-before lookup rather than interpolation.
   batterySeries?: BatteryPoint[]
+  /** A deliberate tap on the route. A drag pans and does not call this. */
+  onRouteTap?: (index: number) => void
 }
 
 export interface BatteryPoint {
@@ -199,7 +201,10 @@ export function DriveMap({
   startTime,
   metric = false,
   batterySeries,
+  onRouteTap,
 }: DriveMapProps) {
+  const tapRef = useRef(onRouteTap)
+  tapRef.current = onRouteTap
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
   const basemapRef = useRef<Basemap | null>(null)
@@ -225,6 +230,16 @@ export function DriveMap({
     basemapRef.current = attachBasemap(map, styleRef.current)
 
     const latLngs = points.map(([lat, lng]) => L.latLng(lat, lng))
+    map.on("click", (event: L.LeafletMouseEvent) => {
+      if (!tapRef.current || points.length === 0) return
+      let best = 0
+      let bestDist = Infinity
+      points.forEach((point, index) => {
+        const dist = map.distance(event.latlng, L.latLng(point[0], point[1]))
+        if (dist < bestDist) { bestDist = dist; best = index }
+      })
+      tapRef.current(best)
+    })
 
     // Segment index-aligned FSD states and overlap transition points. Break
     // jumps over GAP_M so GPS dropouts do not draw across the map.
@@ -405,7 +420,7 @@ function ControlBtn({
       title={label}
       aria-label={label}
       onClick={onClick}
-      className="flex h-8 w-8 items-center justify-center rounded-md border border-white/10 bg-slate-900/85 text-slate-300 backdrop-blur hover:bg-slate-800 hover:text-slate-100"
+      className="flex h-11 w-11 items-center justify-center rounded-md border border-white/10 bg-slate-900/85 text-slate-300 backdrop-blur hover:bg-slate-800 hover:text-slate-100"
     >
       {children}
     </button>
