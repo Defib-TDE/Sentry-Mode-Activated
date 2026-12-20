@@ -87,10 +87,10 @@ export default function Viewer() {
     const url = category === "Drives" ? `/api/clips/drives?${driveQuery}` : `/api/clips?category=${category}&limit=${CLIPS_PAGE_SIZE}${summary}`
     fetch(url, { signal: controller.signal })
       .then((r) => r.json())
-      .then((data: ClipGroup[] | { drives: { id: string; start: string; end: string; minutes: number; path: string; files: string[]; distance_mi?: number | null; markers?: ClipEntry["markers"]; thumb?: string }[] }) => {
+      .then((data: ClipGroup[] | { drives: { id: string; start: string; end: string; minutes: number; driving_minutes?: number; parked?: boolean; path: string; files: string[]; distance_mi?: number | null; markers?: ClipEntry["markers"]; thumb?: string }[] }) => {
         if (controller.signal.aborted) return
         const groupsNext: ClipGroup[] = category === "Drives"
-          ? [{ name: "Drives", hasMore: "hasMore" in data ? Boolean((data as { hasMore?: boolean }).hasMore) : false, clips: ("drives" in data ? data.drives : []).map((drive) => ({ date: drive.start, end: drive.end, path: drive.path, files: drive.files, minutes: drive.minutes, distanceMi: drive.distance_mi, markers: drive.markers, thumb: drive.thumb })) }]
+          ? [{ name: "Drives", hasMore: "hasMore" in data ? Boolean((data as { hasMore?: boolean }).hasMore) : false, clips: ("drives" in data ? data.drives : []).map((drive) => ({ date: drive.start, end: drive.end, path: drive.path, files: drive.files, minutes: drive.driving_minutes ?? drive.minutes, parked: drive.parked, distanceMi: drive.distance_mi, markers: drive.markers, thumb: drive.thumb })) }]
           : data as ClipGroup[]
         setGroups((prev) => [...prev.filter((g) => g.name !== category), ...groupsNext])
         setLoading(false)
@@ -110,9 +110,9 @@ export default function Viewer() {
       : `/api/clips?category=${category}&limit=${CLIPS_PAGE_SIZE}&before=${encodeURIComponent(lastClip.date)}${summary}`
     fetch(url)
       .then((r) => r.json())
-      .then((data: ClipGroup[] | { drives: { start: string; end: string; minutes: number; path: string; files: string[]; distance_mi?: number | null; markers?: ClipEntry["markers"]; thumb?: string }[]; hasMore?: boolean }) => {
+      .then((data: ClipGroup[] | { drives: { start: string; end: string; minutes: number; driving_minutes?: number; parked?: boolean; path: string; files: string[]; distance_mi?: number | null; markers?: ClipEntry["markers"]; thumb?: string }[]; hasMore?: boolean }) => {
         const more = category === "Drives" && "drives" in data
-          ? { name: "Drives", hasMore: Boolean(data.hasMore), clips: data.drives.map((drive) => ({ date: drive.start, end: drive.end, path: drive.path, files: drive.files, minutes: drive.minutes, distanceMi: drive.distance_mi, markers: drive.markers, thumb: drive.thumb })) }
+          ? { name: "Drives", hasMore: Boolean(data.hasMore), clips: data.drives.map((drive) => ({ date: drive.start, end: drive.end, path: drive.path, files: drive.files, minutes: drive.driving_minutes ?? drive.minutes, parked: drive.parked, distanceMi: drive.distance_mi, markers: drive.markers, thumb: drive.thumb })) }
           : (data as ClipGroup[]).find((g) => g.name === category)
         if (more) {
           setGroups((prev) => prev.map((g) => (

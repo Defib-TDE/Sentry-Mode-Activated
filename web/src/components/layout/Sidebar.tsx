@@ -72,7 +72,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const navItems = [
     { to: "/", icon: DashboardIcon, label: "Dashboard", end: true, on: pathname === "/" },
     { to: "/viewer", icon: VideocamIcon, label: "Viewer", on: pathUnder(pathname, "/viewer") },
-    { to: "/drives", icon: LocationOnIcon, label: "Trips", on: tripsActive(pathname) },
+    { to: "/trips", icon: LocationOnIcon, label: "Trips", on: tripsActive(pathname) },
     ...(energy ? [{ to: "/energy", icon: BoltIcon, label: "Energy", on: pathUnder(pathname, "/energy") }] : []),
     { to: "/files", icon: FolderOpenIcon, label: "Library", on: libraryActive(pathname) },
     { to: "/logs", icon: ReceiptLongIcon, label: "Logs", on: pathUnder(pathname, "/logs") },

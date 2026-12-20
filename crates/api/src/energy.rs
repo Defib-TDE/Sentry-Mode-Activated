@@ -243,8 +243,33 @@ fn build() -> Value {
     let ble = read_ble_tail();
     let now = chrono::Utc::now().timestamp();
     match energy::compute(&samples, &ble, now, schema_version.as_deref()) {
-        Ok(v) => v,
+        Ok(mut v) => {
+            fill_route_names(&conn, &mut v);
+            v
+        }
         Err(e) => json!({"ok": false, "enabled": true, "error": e, "generated_at": now}),
+    }
+}
+
+/// When telemetry has no place name, use the trip's stored start and end names.
+fn fill_route_names(conn: &Connection, body: &mut Value) {
+    let Some(drives) = body.get_mut("drives").and_then(|v| v.as_array_mut()) else { return };
+    let Ok(mut stmt) = conn.prepare("SELECT file, start_ts, location_name_start, location_name_end FROM routes WHERE location_name_start IS NOT NULL OR location_name_end IS NOT NULL") else { return };
+    let Ok(rows) = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, Option<String>>(3)?))) else { return };
+    let named: Vec<(i64, Option<String>, Option<String>)> = rows.flatten().filter_map(|(file, ts, start, end)| {
+        let when = ts.or_else(|| sentryusb_drives::aggregate_telemetry::window_for_route_file(&file).map(|window| window.0))?;
+        Some((when, start, end))
+    }).collect();
+    if named.is_empty() { return; }
+    for drive in drives {
+        let Some(start) = drive.get("start").and_then(|v| v.as_i64()) else { continue };
+        let Some((_, from, to)) = named.iter().min_by_key(|(ts, _, _)| (ts - start).abs()) else { continue };
+        if drive.get("from").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+            if let Some(name) = from { drive["from"] = Value::String(name.clone()); }
+        }
+        if drive.get("to").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+            if let Some(name) = to { drive["to"] = Value::String(name.clone()); }
+        }
     }
 }
 

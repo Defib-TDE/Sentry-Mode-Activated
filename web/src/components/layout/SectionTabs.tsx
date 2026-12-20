@@ -25,7 +25,7 @@ export function SectionTabs({ label, tabs }: { label: string; tabs: Array<{ to: 
 export function TripsTabs() {
   return (
     <SectionTabs label="Trips" tabs={[
-      { to: "/drives", label: "Drives", end: true },
+      { to: "/trips", label: "Trips", end: true },
       { to: "/charging", label: "Charging", end: true },
       { to: "/safety", label: "Safety" },
       { to: "/fsd", label: "FSD" },

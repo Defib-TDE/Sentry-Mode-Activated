@@ -66,7 +66,8 @@ export function HealthView({
   const unclean = power?.shutdown?.clean === false
   const stalls = power?.stalls ?? []
   const { systemTempF } = useUnits()
-  const headline = underNow || lowRail ? "Undervoltage" : usb2.length ? "SSD on USB 2" : unclean ? "Last shutdown was not clean" : "Power looks steady"
+  const pastUnder = underPast ? "currently steady, past undervoltage events are listed" : "Power looks steady"
+  const headline = underNow || lowRail ? "Undervoltage" : usb2.length ? "SSD on USB 2" : unclean ? "Last shutdown was not clean" : pastUnder
   const ssd = power?.ssd ?? []
   const ssdText = ssd.map((d) => {
     const driver = d.driver === "uas" ? "USB attached SCSI" : d.driver === "usb-storage" ? "USB storage" : d.driver || "USB drive"

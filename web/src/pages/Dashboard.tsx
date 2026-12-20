@@ -1047,7 +1047,7 @@ function ActivityTile({ driveStats, archiveCycle, archiveProgress, processProgre
       ) : driveStats ? (
         <dl className="mt-4 grid grid-cols-2 gap-4 border-t border-white/10 pt-4 sm:grid-cols-4">
           <div><dt className="text-xs text-slate-400">Clips</dt><dd className="mt-1 text-2xl font-semibold tracking-tight text-slate-100">{driveStats.processed_count.toLocaleString()}</dd></div>
-          <div><dt className="text-xs text-slate-400">Drives</dt><dd className="mt-1 font-semibold text-slate-100"><Link to="/drives" className="hover:text-emerald-300">{driveStats.drives_count.toLocaleString()}</Link></dd></div>
+          <div><dt className="text-xs text-slate-400">Trips</dt><dd className="mt-1 font-semibold text-slate-100"><Link to="/trips" className="hover:text-emerald-300">{driveStats.drives_count.toLocaleString()} trips</Link></dd></div>
           <div><dt className="text-xs text-slate-400">Distance</dt><dd className="mt-1 font-semibold text-slate-100">{(metric ? driveStats.total_distance_km : driveStats.total_distance_mi).toFixed(0)} {metric ? "km" : "mi"}</dd></div>
           <div><dt className="text-xs text-slate-400">FSD</dt><dd className="mt-1 font-semibold"><Link to="/fsd" className="text-emerald-400">{driveStats.fsd_percent}%</Link></dd></div>
         </dl>

@@ -18,7 +18,7 @@ export function MobileNav() {
     energy
       ? { to: "/energy", label: "Energy", icon: BoltIcon, on: pathUnder(pathname, "/energy") }
       : { to: "/files", label: "Library", icon: FolderOpenIcon, on: libraryActive(pathname) },
-    { to: "/drives", label: "Trips", icon: LocationOnIcon, on: tripsActive(pathname) },
+    { to: "/trips", label: "Trips", icon: LocationOnIcon, on: tripsActive(pathname) },
   ]
   const moreOn = moreActive(pathname) || moreOpen
   return (
