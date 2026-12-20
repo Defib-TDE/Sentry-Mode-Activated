@@ -191,7 +191,11 @@ def source_archive(source, version, built):
     with gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as packed:
         with tarfile.open(fileobj=packed, mode="w", format=tarfile.PAX_FORMAT) as tar:
             folders = set()
-            for name in source_files(source):
+            extra = []
+            ffmpeg = os.path.join(source, "run", "ffmpeg")
+            if os.path.isfile(ffmpeg) and "run/ffmpeg" not in source_files(source):
+                extra.append("run/ffmpeg")
+            for name in source_files(source) + extra:
                 path = os.path.join(source, name)
                 if os.path.islink(path) or not os.path.isfile(path):
                     raise Problem(f"{name} in the source tree is not a plain file")

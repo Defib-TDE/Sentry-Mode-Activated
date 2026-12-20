@@ -116,7 +116,7 @@ interface ClipPlayerProps {
 // The player for one clip: the cameras filling the space at their true
 // shape, cards floating over them, and one row of controls underneath.
 // Mounted afresh for each clip.
-export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownloadMinute, onDownloadHour, panel, onPlay, archiving = null, onDismissArchiving, onPrevDrive, onNextDrive, startAtBeginning = false }: ClipPlayerProps) {
+export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownloadMinute, onDownloadHour, panel, onPlay, archiving = null, onDismissArchiving, onPrevDrive, onNextDrive }: ClipPlayerProps) {
   const hasPillars = useMemo(
     () => clipSets.some((set) => "left_pillar" in set.cameras || "right_pillar" in set.cameras),
     [clipSets],
@@ -129,7 +129,7 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
   // Front camera first. The other cameras join after the front picture is up,
   // so opening a drive does not start six downloads at once.
   const [startWithAll] = useState(false)
-  const startAtEnd = !startAtBeginning && !clip.event && clipSets.length > 2
+  const startAtEnd = false
   const player = useClipPlayer({ clipSets, cameras, startWithAll, startAtEnd, onNearEnd })
   const showAllCameras = player.setAllCameras
   useEffect(() => {
@@ -145,7 +145,8 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
   }, [playing, onPlay, playerToggle])
 
   const currentSet = clipSets[segment]
-  const frontFile = currentSet?.cameras["front"]?.split("/").pop() ?? null
+  const frontUrl = currentSet?.cameras["front"] ?? ""
+  const frontFile = frontUrl.startsWith(`${clip.path}/`) ? frontUrl.slice(clip.path.length + 1) : (frontUrl.split("/").pop() ?? null)
   // Each minute's telemetry is asked for once its pictures are up. The
   // browser keeps only six connections open to the Pi; asked for at the same
   // moment as six cameras, the telemetry made one of them wait its turn.
@@ -163,7 +164,8 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
   // The next minute's telemetry is fetched as its video starts loading.
   useEffect(() => {
     nearEnd.current = (next) => {
-      const file = clipSets[next]?.cameras["front"]?.split("/").pop()
+      const url = clipSets[next]?.cameras["front"] ?? ""
+      const file = url.startsWith(`${clip.path}/`) ? url.slice(clip.path.length + 1) : url.split("/").pop()
       if (file) prefetch(file)
     }
   }, [clipSets, prefetch])
@@ -273,7 +275,7 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
   const controls = { ...player, setAllCameras: chooseCameras, togglePlay }
 
   return (
-    <div ref={rootRef} className={cn("flex h-full min-h-0 flex-col gap-1.5", fullscreen && "bg-slate-950 p-2")}>
+    <div ref={rootRef} className={cn("flex h-full min-h-0 flex-col gap-1.5", fullscreen && "fixed inset-0 z-[700] h-screen w-screen bg-slate-950 p-2")}>
       {/* A size container, so the telemetry card can scale to the space. */}
       <div ref={stageRef} className="@container relative min-h-0 flex-1 overflow-hidden rounded-lg">
         <CameraGrid

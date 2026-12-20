@@ -213,6 +213,7 @@ function DriveDetailContent({ drive, onSaveTags }: DriveDetailContentProps) {
       )}
       <div className="mt-3">
         <button type="button" className="min-h-11 rounded-full bg-white/10 px-3 text-sm text-slate-100" onClick={() => setFootageOpen(true)}>Play footage</button>
+        <DriveViewerLink startTime={drive.startTime} endTime={drive.endTime} />
       </div>
 
       <div className="flex items-start justify-between gap-3">
@@ -657,5 +658,20 @@ function TirePressureSection({ drive }: { drive: DriveDetailType }) {
       </div>
     </>
   )
+}
+
+function DriveViewerLink({ startTime, endTime }: { startTime: string; endTime: string }) {
+  const [href, setHref] = useState<string | null>(null)
+  useEffect(() => {
+    const query = new URLSearchParams({ match_start: startTime, match_end: endTime })
+    fetch(`/api/clips/drives?${query}`)
+      .then((res) => res.ok ? res.json() : null)
+      .then((body: { drive?: { id: string } | null } | null) => {
+        setHref(body?.drive ? `/viewer?drive=${encodeURIComponent(body.drive.id)}` : null)
+      })
+      .catch(() => setHref(null))
+  }, [startTime, endTime])
+  if (!href) return null
+  return <Link to={href} className="ml-2 inline-flex min-h-11 items-center rounded-full px-3 text-sm text-slate-100">Open in Viewer</Link>
 }
 
