@@ -20,7 +20,6 @@ use serde::Deserialize;
 use crate::router::AppState;
 
 const USER_AGENT: &str = "SentryModeActivated/2026.50.27d (place-name backfill)";
-const GAP_SECS: i64 = 5 * 60;
 
 static CACHE: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 static LAST_CALL: Mutex<Option<Instant>> = Mutex::new(None);
@@ -37,73 +36,101 @@ fn cache_key(lat: f64, lon: f64) -> String {
     format!("{lat:.4},{lon:.4}")
 }
 
-/// Group routes into drives and collect endpoints whose place name is missing.
-/// The time window comes from the clip path, the same way the drives list
-/// does. `routes.start_ts` is not used: on a real database that column is empty.
-fn missing(conn: &Connection) -> rusqlite::Result<Vec<Vec<Endpoint>>> {
-    let mut stmt = conn.prepare(
-        "SELECT file, first_lat, first_lon, location_name_start, location_name_end
-         FROM routes",
-    )?;
-    let rows = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, Option<f64>>(1)?,
-            row.get::<_, Option<f64>>(2)?,
-            row.get::<_, Option<String>>(3)?,
-            row.get::<_, Option<String>>(4)?,
-        ))
-    })?;
-    let mut placed = Vec::new();
-    for row in rows {
-        let row = row?;
-        let Some((start, _end)) = sentryusb_drives::aggregate_telemetry::window_for_route_file(&row.0) else {
-            continue;
-        };
-        placed.push((row.0, start, row.1, row.2, row.3, row.4));
-    }
-    placed.sort_by_key(|row| row.1);
-    let mut drives: Vec<Vec<(String, i64, Option<f64>, Option<f64>, Option<String>, Option<String>)>> = Vec::new();
-    for row in placed {
-        let split = drives
-            .last()
-            .and_then(|drive| drive.last())
-            .is_none_or(|prev| row.1 - prev.1 > GAP_SECS);
-        if split {
-            drives.push(Vec::new());
-        }
-        drives.last_mut().unwrap().push(row);
-    }
+fn blank(name: &Option<String>) -> bool {
+    name.as_deref().unwrap_or("").is_empty()
+}
+
+/// Endpoints the drives list would show as blank.
+///
+/// The list is built by the same drive index the drives API uses. A drive's
+/// start name is the first included clip's `location_name_start`, and its end
+/// name is the last included clip's `location_name_end`. Parked one-point
+/// clips at the edge of a drive are left out of that index, so a name written
+/// onto one of those clips never appears.
+fn missing(store: &sentryusb_drives::DriveStore) -> Result<Vec<Vec<Endpoint>>, String> {
+    let (_, index) = store.drive_index().map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    for drive in drives {
-        let Some(first) = drive.first() else { continue };
-        let Some(last) = drive.last() else { continue };
-        let mut ends = Vec::new();
-        if first.4.as_deref().unwrap_or("").is_empty() {
-            if let (Some(lat), Some(lon)) = (first.2, first.3) {
-                ends.push(Endpoint {
-                    file: first.0.clone(),
-                    start: true,
-                    lat,
-                    lon,
-                });
+    for i in 0..index.len() {
+        let Some(files) = index.files(i) else { continue };
+        let Some(first) = files.first() else { continue };
+        let Some(last) = files.last() else { continue };
+        let ends = store.with_read_conn(|conn| {
+            let mut ends = Vec::new();
+            if let Some(end) = endpoint(conn, first, true)? {
+                ends.push(end);
+            }
+            if let Some(end) = endpoint(conn, last, false)? {
+                ends.push(end);
+            }
+            Ok::<_, rusqlite::Error>(ends)
+        }).map_err(|e| e.to_string())?;
+        // The drives list shows a name when any included clip has one.
+        // Ask the same question before deciding this drive is blank.
+        let shown = store.with_read_conn(|conn| shown_names(conn, &files)).map_err(|e| e.to_string())?;
+        let mut needed = Vec::new();
+        for end in ends {
+            let blank_end = if end.start { blank(&shown.0) } else { blank(&shown.1) };
+            if blank_end {
+                needed.push(end);
             }
         }
-        if last.5.as_deref().unwrap_or("").is_empty() {
-            if let (Some(lat), Some(lon)) = (last.2, last.3) {
-                ends.push(Endpoint {
-                    file: last.0.clone(),
-                    start: false,
-                    lat,
-                    lon,
-                });
-            }
-        }
-        if !ends.is_empty() {
-            out.push(ends);
+        if !needed.is_empty() {
+            out.push(needed);
         }
     }
     Ok(out)
+}
+
+fn shown_names(conn: &Connection, files: &[String]) -> rusqlite::Result<(Option<String>, Option<String>)> {
+    let mut start = None;
+    let mut end = None;
+    for file in files {
+        let row = conn.query_row(
+            "SELECT location_name_start, location_name_end FROM routes WHERE file = ?1",
+            [file],
+            |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?)),
+        )?;
+        if start.is_none() && !blank(&row.0) {
+            start = row.0;
+        }
+        if !blank(&row.1) {
+            end = row.1;
+        }
+    }
+    Ok((start, end))
+}
+
+fn endpoint(conn: &Connection, file: &str, start: bool) -> rusqlite::Result<Option<Endpoint>> {
+    let row = conn.query_row(
+        "SELECT location_name_start, location_name_end, start_lat, start_lon, end_lat, end_lon, first_lat, first_lon
+         FROM routes WHERE file = ?1",
+        [file],
+        |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<f64>>(2)?,
+                row.get::<_, Option<f64>>(3)?,
+                row.get::<_, Option<f64>>(4)?,
+                row.get::<_, Option<f64>>(5)?,
+                row.get::<_, Option<f64>>(6)?,
+                row.get::<_, Option<f64>>(7)?,
+            ))
+        },
+    )?;
+    let already = if start { &row.0 } else { &row.1 };
+    if !blank(already) {
+        return Ok(None);
+    }
+    let (lat, lon) = if start {
+        (row.2.or(row.6), row.3.or(row.7))
+    } else {
+        (row.4.or(row.6), row.5.or(row.7))
+    };
+    Ok(match (lat, lon) {
+        (Some(lat), Some(lon)) => Some(Endpoint { file: file.to_string(), start, lat, lon }),
+        _ => None,
+    })
 }
 
 fn preview_body(drives: &[Vec<Endpoint>]) -> serde_json::Value {
@@ -118,7 +145,7 @@ fn preview_body(drives: &[Vec<Endpoint>]) -> serde_json::Value {
 pub async fn preview(State(state): State<AppState>) -> Response {
     let store = state.drives.store.clone();
     let result =
-        tokio::task::spawn_blocking(move || store.with_locked_conn(|conn| missing(conn))).await;
+        tokio::task::spawn_blocking(move || missing(&store)).await;
     match result {
         Ok(Ok(drives)) => (StatusCode::OK, Json(preview_body(&drives))).into_response(),
         _ => crate::json_error(
@@ -146,7 +173,7 @@ pub async fn run(State(state): State<AppState>, Json(body): Json<RunBody>) -> Re
     let store = state.drives.store.clone();
     let drives = match tokio::task::spawn_blocking({
         let store = store.clone();
-        move || store.with_locked_conn(|conn| missing(conn))
+        move || missing(&store)
     })
     .await
     {
@@ -185,7 +212,7 @@ pub async fn run(State(state): State<AppState>, Json(body): Json<RunBody>) -> Re
     let mut failed = 0usize;
     for drive in &drives {
         for end in drive {
-            match geocode(end.lat, end.lon).await {
+            match geocode(&store, end.lat, end.lon).await {
                 Some(name) => {
                     let file = end.file.clone();
                     let start = end.start;
@@ -226,9 +253,9 @@ pub async fn run(State(state): State<AppState>, Json(body): Json<RunBody>) -> Re
 
 fn write_name(conn: &Connection, file: &str, start: bool, name: &str) -> rusqlite::Result<usize> {
     let sql = if start {
-        "UPDATE routes SET location_name_start = ?1 WHERE file = ?2 AND (location_name_start IS NULL OR location_name_start = '')"
+        "UPDATE routes SET location_name_start = ?1, updated_at = updated_at + 1 WHERE file = ?2 AND (location_name_start IS NULL OR location_name_start = '')"
     } else {
-        "UPDATE routes SET location_name_end = ?1 WHERE file = ?2 AND (location_name_end IS NULL OR location_name_end = '')"
+        "UPDATE routes SET location_name_end = ?1, updated_at = updated_at + 1 WHERE file = ?2 AND (location_name_end IS NULL OR location_name_end = '')"
     };
     conn.execute(sql, rusqlite::params![name, file])
 }
@@ -281,13 +308,19 @@ pub async fn download(
         .into_response()
 }
 
-async fn geocode(lat: f64, lon: f64) -> Option<String> {
+async fn geocode(store: &sentryusb_drives::DriveStore, lat: f64, lon: f64) -> Option<String> {
     let key = cache_key(lat, lon);
     if let Some(hit) = CACHE
         .lock()
         .ok()
         .and_then(|guard| guard.as_ref().and_then(|map| map.get(&key).cloned()))
     {
+        return Some(hit);
+    }
+    if let Some(hit) = store.with_read_conn(|conn| remembered_name(conn, lat, lon)) {
+        if let Ok(mut guard) = CACHE.lock() {
+            guard.get_or_insert_with(HashMap::new).insert(key.clone(), hit.clone());
+        }
         return Some(hit);
     }
     let wait = LAST_CALL
@@ -321,6 +354,47 @@ async fn geocode(lat: f64, lon: f64) -> Option<String> {
     Some(name)
 }
 
+/// A name already stored for this same point, so the lookup is not repeated.
+fn remembered_name(conn: &Connection, lat: f64, lon: f64) -> Option<String> {
+    let key = cache_key(lat, lon);
+    let mut stmt = conn
+        .prepare(
+            "SELECT location_name_start, location_name_end, start_lat, start_lon, end_lat, end_lon, first_lat, first_lon FROM routes",
+        )
+        .ok()?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<f64>>(2)?,
+                row.get::<_, Option<f64>>(3)?,
+                row.get::<_, Option<f64>>(4)?,
+                row.get::<_, Option<f64>>(5)?,
+                row.get::<_, Option<f64>>(6)?,
+                row.get::<_, Option<f64>>(7)?,
+            ))
+        })
+        .ok()?;
+    for row in rows.flatten() {
+        let start_key = match (row.2.or(row.6), row.3.or(row.7)) {
+            (Some(a), Some(b)) => cache_key(a, b),
+            _ => String::new(),
+        };
+        let end_key = match (row.4.or(row.6), row.5.or(row.7)) {
+            (Some(a), Some(b)) => cache_key(a, b),
+            _ => String::new(),
+        };
+        if start_key == key && !blank(&row.0) {
+            return row.0;
+        }
+        if end_key == key && !blank(&row.1) {
+            return row.1;
+        }
+    }
+    None
+}
+
 fn short_name(display: &str) -> String {
     display
         .split(',')
@@ -336,102 +410,98 @@ fn short_name(display: &str) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_missing_name_is_counted_and_a_named_drive_is_skipped() {
-        let conn = Connection::open_in_memory().unwrap();
-        sentryusb_drives::schema::migrate(&conn).unwrap();
-        conn.execute(
-            "INSERT INTO routes (file, date_dir, point_count, start_ts, end_ts, points_blob, updated_at, location_name_start, location_name_end)
-             VALUES ('a', 'd', 1, 100, 160, X'00', 1, NULL, NULL)",
-            [],
-        ).unwrap();
-        conn.execute(
-            "INSERT INTO routes (file, date_dir, point_count, start_ts, end_ts, points_blob, updated_at, location_name_start, location_name_end)
-             VALUES ('b', 'd', 1, 1000, 1060, X'00', 1, 'kept', 'kept')",
-            [],
-        ).unwrap();
-        let drives = missing(&conn).unwrap();
-        assert!(
-            drives.is_empty(),
-            "a drive with no stored fix is not sent anywhere"
-        );
-        let body = preview_body(&drives).to_string();
-        assert!(!body.contains("kept"));
+    fn add_drive_clip(store: &sentryusb_drives::DriveStore, stamp: &str, parked: bool) {
+        let file = format!("RecentClips/2026-12-19/{stamp}-front.mp4");
+        let points = if parked {
+            vec![[10.0, 20.0]]
+        } else {
+            vec![[10.0, 20.0], [10.01, 20.01]]
+        };
+        let gear = if parked { 0 } else { 4 };
+        let gears = vec![gear; points.len()];
+        let zeros = vec![0.0; points.len()];
+        let ap = vec![0; points.len()];
+        store
+            .add_route(
+                &file,
+                "RecentClips/2026-12-19",
+                &points,
+                &gears,
+                &ap,
+                &zeros,
+                &zeros,
+                if parked { 1 } else { 0 },
+                points.len() as u32,
+                &[sentryusb_drives::GearRun { gear, frames: points.len() as u32 }],
+                &[],
+            )
+            .unwrap();
+        store.with_locked_conn(|conn| {
+            conn.execute("UPDATE routes SET start_ts = NULL, end_ts = NULL WHERE file = ?1", [&file]).unwrap();
+        });
     }
 
-    fn insert_route(conn: &Connection, file: &str, named: bool) {
-        conn.execute(
-            "INSERT INTO routes (file, date_dir, point_count, start_ts, end_ts, first_lat, first_lon, points_blob, updated_at, location_name_start, location_name_end)
-             VALUES (?1, 'RecentClips', 1, NULL, NULL, ?2, ?3, X'00', 1, ?4, ?4)",
-            rusqlite::params![
-                file,
-                10.0_f64,
-                20.0_f64,
-                if named { Some("kept") } else { None },
-            ],
-        )
-        .unwrap();
+    fn shown(store: &sentryusb_drives::DriveStore) -> Vec<(Option<String>, Option<String>)> {
+        let json = store.get_cached_drives_json().unwrap();
+        let drives: Vec<sentryusb_drives::DriveSummary> = serde_json::from_str(&json).unwrap();
+        drives.into_iter().map(|drive| (drive.start_location, drive.end_location)).collect()
     }
 
     #[test]
-    fn empty_start_ts_still_groups_four_unnamed_drives() {
-        let conn = Connection::open_in_memory().unwrap();
-        sentryusb_drives::schema::migrate(&conn).unwrap();
-        // Four drives, two clips each. Clip times are more than five minutes apart
-        // between drives. start_ts stays empty, as on the Pi.
-        for stamp in [
-            "2026-12-19_08-00-00",
-            "2026-12-19_08-01-00",
-            "2026-12-19_09-00-00",
-            "2026-12-19_09-01-00",
-            "2026-12-19_10-00-00",
-            "2026-12-19_10-01-00",
-            "2026-12-19_11-00-00",
-            "2026-12-19_11-01-00",
-        ] {
-            insert_route(
-                &conn,
-                &format!("RecentClips/2026-12-19/{stamp}-front.mp4"),
-                false,
-            );
-        }
-        insert_route(&conn, "RecentClips/2026-12-19/2026-12-19_12-00-00-front.mp4", true);
-        insert_route(&conn, "RecentClips/unplaced.mp4", false);
-
-        let drives = missing(&conn).unwrap();
-        assert_eq!(drives.len(), 4);
-        assert_eq!(drives.iter().map(Vec::len).sum::<usize>(), 8);
-
-        for drive in &drives {
-            for end in drive {
-                assert_eq!(write_name(&conn, &end.file, end.start, "Place").unwrap(), 1);
+    fn edge_clips_do_not_hide_a_blank_drive_end() {
+        let store = sentryusb_drives::DriveStore::open_memory().unwrap();
+        // Four drives. Each has a parked one-point clip on an edge, which the
+        // drives list leaves out. start_ts stays empty.
+        let drives = [
+            ("08-00-00", "08-01-00", "08-02-00", true, false),
+            ("09-00-00", "09-01-00", "09-02-00", true, false),
+            ("10-00-00", "10-01-00", "10-02-00", false, true),
+            ("11-00-00", "11-01-00", "11-02-00", true, false),
+        ];
+        for (edge_or_start, mid, end, lead, trail) in drives {
+            if lead {
+                add_drive_clip(&store, &format!("2026-12-19_{edge_or_start}"), true);
+                add_drive_clip(&store, &format!("2026-12-19_{mid}"), false);
+                add_drive_clip(&store, &format!("2026-12-19_{end}"), false);
+            } else {
+                add_drive_clip(&store, &format!("2026-12-19_{edge_or_start}"), false);
+                add_drive_clip(&store, &format!("2026-12-19_{mid}"), false);
+                add_drive_clip(&store, &format!("2026-12-19_{end}"), trail);
             }
         }
-        let named: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM routes WHERE location_name_start = 'Place' OR location_name_end = 'Place'",
+        // Names left on the excluded edge clips must not count as done.
+        store.with_locked_conn(|conn| {
+            conn.execute(
+                "UPDATE routes SET location_name_start = 'Edge' WHERE file LIKE '%08-00-00%' OR file LIKE '%09-00-00%' OR file LIKE '%11-00-00%'",
                 [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(named, 8);
-        let kept: String = conn
-            .query_row(
-                "SELECT location_name_start FROM routes WHERE file LIKE '%12-00-00%'",
+            ).unwrap();
+            conn.execute(
+                "UPDATE routes SET location_name_end = 'Edge' WHERE file LIKE '%10-02-00%'",
                 [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(kept, "kept");
+            ).unwrap();
+        });
 
-        assert!(missing(&conn).unwrap().is_empty());
-        let again = write_name(
-            &conn,
-            "RecentClips/2026-12-19/2026-12-19_08-00-00-front.mp4",
-            true,
-            "Other",
-        )
-        .unwrap();
-        assert_eq!(again, 0);
+        let needed = missing(&store).unwrap();
+        assert_eq!(needed.len(), 4);
+        assert!(shown(&store).iter().any(|(start, end)| start.is_none() || end.is_none()));
+
+        for drive in &needed {
+            for end in drive {
+                store.with_locked_conn(|conn| {
+                    assert_eq!(write_name(conn, &end.file, end.start, "Place").unwrap(), 1);
+                });
+            }
+        }
+        store.with_locked_conn(|conn| {
+            conn.execute("DELETE FROM meta WHERE key LIKE 'drive_list_cache%'", []).unwrap();
+        });
+        let after = shown(&store);
+        assert_eq!(after.len(), 4);
+        assert!(after.iter().all(|(start, end)| start.as_deref() == Some("Place") && end.as_deref() == Some("Place")));
+        assert!(missing(&store).unwrap().is_empty());
+        store.with_locked_conn(|conn| {
+            let file = needed[0][0].file.clone();
+            assert_eq!(write_name(conn, &file, needed[0][0].start, "Other").unwrap(), 0);
+        });
     }
 }
