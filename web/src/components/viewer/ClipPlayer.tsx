@@ -155,7 +155,9 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
     if (!busy()) { resolve(); return }
     const started = performance.now()
     const timer = setInterval(() => {
-      if (!signal.aborted && busy() && performance.now() - started < TELEMETRY_WAIT_MS) return
+      const video = document.querySelector("video[data-shown='true']") as HTMLVideoElement | null
+      const startedPlaying = !!video && video.readyState >= 2 && video.currentTime >= 0 && !video.paused
+      if (!signal.aborted && (!startedPlaying || busy()) && performance.now() - started < TELEMETRY_WAIT_MS) return
       clearInterval(timer)
       resolve()
     }, TELEMETRY_CHECK_MS)
@@ -220,13 +222,39 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
   const rootRef = useRef<HTMLDivElement>(null)
   const [fullscreen, setFullscreen] = useState(false)
   const toggleFullscreen = useCallback(() => {
-    if (document.fullscreenElement) void document.exitFullscreen()
-    else void rootRef.current?.requestFullscreen?.()
+    const root = rootRef.current
+    if (document.fullscreenElement) {
+      void document.exitFullscreen()
+      return
+    }
+    if (root?.requestFullscreen) {
+      void root.requestFullscreen()
+      return
+    }
+    // iPhone Safari has no element fullscreen. The video's own fullscreen
+    // fills the screen and restores the page when it ends.
+    const video = root?.querySelector("video[data-shown='true'], video") as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null
+    video?.webkitEnterFullscreen?.()
   }, [])
   useEffect(() => {
-    const onChange = () => setFullscreen(!!document.fullscreenElement)
+    const onChange = () => {
+      setFullscreen(!!document.fullscreenElement)
+      const measureSoon = () => {
+        const el = stageRef.current
+        if (el) setStage({ width: el.clientWidth, height: el.clientHeight })
+      }
+      measureSoon()
+      requestAnimationFrame(() => requestAnimationFrame(measureSoon))
+    }
+    const onWebkitEnd = () => setFullscreen(false)
     document.addEventListener("fullscreenchange", onChange)
-    return () => document.removeEventListener("fullscreenchange", onChange)
+    document.addEventListener("webkitfullscreenchange", onChange)
+    document.addEventListener("webkitendfullscreen", onWebkitEnd, true)
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange)
+      document.removeEventListener("webkitfullscreenchange", onChange)
+      document.removeEventListener("webkitendfullscreen", onWebkitEnd, true)
+    }
   }, [])
 
   // Keyboard shortcuts
@@ -275,9 +303,9 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
   const controls = { ...player, setAllCameras: chooseCameras, togglePlay }
 
   return (
-    <div ref={rootRef} className={cn("flex h-full min-h-0 flex-col gap-1.5", fullscreen && "fixed inset-0 z-[700] h-screen w-screen bg-slate-950 p-2")}>
+    <div ref={rootRef} className={cn("flex h-full min-h-0 flex-col gap-1.5", fullscreen && "fixed inset-0 z-[700] h-[100dvh] w-screen bg-slate-950 p-2")}>
       {/* A size container, so the telemetry card can scale to the space. */}
-      <div ref={stageRef} className="@container relative min-h-0 flex-1 overflow-hidden rounded-lg">
+      <div ref={stageRef} className={cn("@container relative min-h-0 flex-1 overflow-hidden rounded-lg", fullscreen && "min-h-0")}>
         <CameraGrid
           player={player}
           clipSets={clipSets}

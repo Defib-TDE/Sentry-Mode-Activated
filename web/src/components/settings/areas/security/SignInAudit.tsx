@@ -65,8 +65,8 @@ export function SignInAudit() {
           {sessions.map((session) => (
             <div key={session.session} className="flex min-h-11 flex-col gap-1 rounded-xl border border-white/10 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <p className="text-sm text-slate-100">{session.device || "Unknown device"}{session.current ? " · This browser" : ""}</p>
-                <p className="text-xs text-slate-500">Signed in {when(session.created)} · Last seen {when(session.last_seen)} · Expires {when(session.expires)}</p>
+                <p className="text-sm text-slate-100">{session.created ? (session.device || "Unknown device") : "Older session, details not recorded"}{session.current ? " · This browser" : ""}</p>
+                <p className="text-xs text-slate-500">{session.created ? `Signed in ${when(session.created)} · Last seen ${when(session.last_seen)} · ` : ""}Expires {when(session.expires)}</p>
               </div>
               {!session.current && (
                 <button type="button" className="min-h-11 text-sm text-slate-200" onClick={() => void fetch("/api/auth/sessions/revoke", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session: session.session }) }).then(() => load())}>Sign out</button>

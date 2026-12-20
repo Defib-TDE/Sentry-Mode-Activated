@@ -437,11 +437,15 @@ pub async fn drive_thumb(Query(params): Query<std::collections::HashMap<String, 
         return crate::json_error(StatusCode::BAD_REQUEST, "That drive is not usable.").into_response();
     }
     let cache = std::path::PathBuf::from(sentryusb_config::mutable_dir()).join("sentryusb-drive-thumbs").join(format!("{stamp}.jpg"));
+    let miss = cache.with_extension("miss");
     if !cache.is_file() {
         let source = find_front_clip(&stamp);
         let Some(source) = source else {
+            if let Some(dir) = miss.parent() { let _ = std::fs::create_dir_all(dir); }
+            let _ = std::fs::write(&miss, b"");
             return crate::json_error(StatusCode::NOT_FOUND, "No front camera for that drive.").into_response();
         };
+        let _ = std::fs::remove_file(&miss);
         if let Some(dir) = cache.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -473,7 +477,9 @@ pub async fn drive_thumb(Query(params): Query<std::collections::HashMap<String, 
 fn find_front_clip(stamp: &str) -> Option<std::path::PathBuf> {
     let day = stamp.get(..10)?;
     let path = std::path::Path::new(TESLACAM_DIR).join("RecentClips").join(day).join(format!("{stamp}-front.mp4"));
-    path.is_file().then_some(path)
+    // Snapshot drives are symlinks. Read the target; never write through it.
+    let real = std::fs::canonicalize(&path).ok()?;
+    real.is_file().then_some(real)
 }
 
 fn drive_entry(parts: &[(String, Vec<String>)]) -> serde_json::Value {
@@ -584,8 +590,14 @@ fn clip_telemetry_blocking(
         return crate::json_error(StatusCode::FORBIDDEN, "path must be under TeslaCam");
     }
 
+    let readable = std::fs::canonicalize(cleaned_str.as_ref()).unwrap_or_else(|_| std::path::PathBuf::from(cleaned_str.as_ref()));
+    let readable_str = readable.to_string_lossy().into_owned();
+    if let Some(cached) = read_telemetry_cache(&readable) {
+        return (StatusCode::OK, Json(cached));
+    }
+
     // Deduplication would destroy the frame-to-time overlay mapping.
-    let scan = match sentryusb_drives::extract::scan_sei_frames(cleaned_str.as_ref()) {
+    let scan = match sentryusb_drives::extract::scan_sei_frames(&readable_str) {
         Ok(scan) => scan,
         Err(_) => {
             return (
@@ -597,8 +609,8 @@ fn clip_telemetry_blocking(
     let (points, gear_states, ap_states, speeds, accel_positions, flag_bytes, accel_x, accel_y) =
         &scan.arrays;
 
-    let video_duration = mp4_duration_sec(cleaned_str.as_ref()).unwrap_or(0.0);
-    let sample_times = sentryusb_drives::mp4_samples::video_sample_times(cleaned_str.as_ref()).ok();
+    let video_duration = mp4_duration_sec(&readable_str).unwrap_or(0.0);
+    let sample_times = sentryusb_drives::mp4_samples::video_sample_times(&readable_str).ok();
     let num_points = points.len();
     let mut frames = Vec::with_capacity(num_points);
     let mut has_gps = false;
@@ -640,12 +652,59 @@ fn clip_telemetry_blocking(
     let frames: Vec<serde_json::Value> = frames.into_iter().map(|(_, frame)| frame).collect();
     let duration_sec = if video_duration > 0.0 { video_duration } else { 0.0 };
 
-    (StatusCode::OK, Json(serde_json::json!({
+    let body = serde_json::json!({
         "frames": frames,
         "duration_sec": duration_sec,
         "has_gps": has_gps,
         "has_autopilot": has_autopilot,
-    })))
+    });
+    write_telemetry_cache(&readable, &body);
+    (StatusCode::OK, Json(body))
+}
+
+const TELEMETRY_CACHE_CAP: u64 = 32 * 1024 * 1024;
+
+fn telemetry_cache_file(source: &std::path::Path) -> Option<std::path::PathBuf> {
+    let meta = std::fs::metadata(source).ok()?;
+    let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in source.to_string_lossy().as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    let dir = std::path::PathBuf::from(sentryusb_config::mutable_dir()).join("sentryusb-telemetry-cache");
+    Some(dir.join(format!("{hash:x}-{modified}-{}.json", meta.len())))
+}
+
+fn read_telemetry_cache(source: &std::path::Path) -> Option<serde_json::Value> {
+    let path = telemetry_cache_file(source)?;
+    let bytes = std::fs::read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn write_telemetry_cache(source: &std::path::Path, body: &serde_json::Value) {
+    let Some(path) = telemetry_cache_file(source) else { return };
+    let Some(dir) = path.parent() else { return };
+    let _ = std::fs::create_dir_all(dir);
+    if let Ok(bytes) = serde_json::to_vec(body) {
+        let _ = std::fs::write(&path, bytes);
+    }
+    trim_telemetry_cache(dir);
+}
+
+fn trim_telemetry_cache(dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<(std::time::SystemTime, u64, std::path::PathBuf)> = entries.flatten().filter_map(|entry| {
+        let meta = entry.metadata().ok()?;
+        Some((meta.modified().ok()?, meta.len(), entry.path()))
+    }).collect();
+    let mut total: u64 = files.iter().map(|file| file.1).sum();
+    if total <= TELEMETRY_CACHE_CAP { return; }
+    files.sort_by_key(|file| file.0);
+    for (_, size, path) in files {
+        if total <= TELEMETRY_CACHE_CAP { break; }
+        if std::fs::remove_file(&path).is_ok() { total = total.saturating_sub(size); }
+    }
 }
 
 /// Seconds from the start of the video at which SEI sample `i` is shown.

@@ -40,7 +40,7 @@ export default function ViewerNotice({ archiving, reduced = false, onPlayAll, on
       {reduced && onPlayAll && (
         <button
           onClick={onPlayAll}
-          className="shrink-0 rounded-md bg-amber-500/20 px-2 py-0.5 font-medium text-amber-100 transition-colors hover:bg-amber-500/30"
+          className="min-h-11 shrink-0 rounded-md bg-amber-500/20 px-2 py-0.5 font-medium text-amber-100 transition-colors hover:bg-amber-500/30"
         >
           Play every camera
         </button>
@@ -48,7 +48,7 @@ export default function ViewerNotice({ archiving, reduced = false, onPlayAll, on
       {!reduced && onDismiss && (
         <button
           onClick={onDismiss}
-          className="shrink-0 rounded p-0.5 text-amber-300/80 transition-colors hover:bg-amber-500/20 hover:text-amber-100"
+          className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded p-0.5 text-amber-300/80 transition-colors hover:bg-amber-500/20 hover:text-amber-100"
           title="Hide this notice"
           aria-label="Hide this notice"
         >
