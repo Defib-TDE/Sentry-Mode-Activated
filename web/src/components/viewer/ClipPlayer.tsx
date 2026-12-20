@@ -231,13 +231,22 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
     observer.observe(el)
     return () => observer.disconnect()
   }, [])
-  const shownCameras = useMemo(() => (focused ? [focused] : cameras), [focused, cameras])
-  const aspect = player.aspect ?? (hasPillars ? ASPECT_HW4 : ASPECT_HW3)
-  const fit = fitCameraGrid(stage, shownCameras.length, aspect, GAP)
-
   // Fullscreen
   const rootRef = useRef<HTMLDivElement>(null)
   const [fullscreen, setFullscreen] = useState(false)
+  const lead = cameras.includes("front") ? "front" : cameras[0]
+  const shownCameras = useMemo(() => {
+    if (fullscreen) return [focused ?? lead].filter(Boolean)
+    return focused ? [focused] : cameras
+  }, [focused, cameras, fullscreen, lead])
+  const aspect = player.aspect ?? (hasPillars ? ASPECT_HW4 : ASPECT_HW3)
+  const fit = fitCameraGrid(stage, shownCameras.length, aspect, GAP)
+  const [controlsShown, setControlsShown] = useState(true)
+  useEffect(() => {
+    if (!fullscreen) { setControlsShown(true); return }
+    const hide = window.setTimeout(() => setControlsShown(false), 2500)
+    return () => window.clearTimeout(hide)
+  }, [fullscreen, controlsShown])
   const toggleFullscreen = useCallback(() => {
     const root = rootRef.current
     if (document.fullscreenElement) {
@@ -320,9 +329,13 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
   const controls = { ...player, setAllCameras: chooseCameras, togglePlay }
 
   return (
-    <div ref={rootRef} className={cn("flex h-full min-h-0 flex-col gap-1.5", fullscreen && "fixed inset-0 z-[700] h-[100dvh] w-screen bg-slate-950 p-2")}>
+    <div
+      ref={rootRef}
+      className={cn("relative flex h-full min-h-0 flex-col gap-1.5", fullscreen && "fixed inset-0 z-[700] h-[100dvh] w-screen bg-black p-0")}
+      onPointerMove={() => { if (fullscreen) setControlsShown(true) }}
+    >
       {/* A size container, so the telemetry card can scale to the space. */}
-      <div ref={stageRef} className={cn("@container relative min-h-0 flex-1 overflow-hidden rounded-lg", fullscreen && "min-h-0")}>
+      <div ref={stageRef} className={cn("@container relative min-h-0 flex-1 overflow-hidden rounded-lg", fullscreen && "rounded-none")}>
         <CameraGrid
           player={player}
           clipSets={clipSets}
@@ -342,19 +355,20 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
           playing={playing}
           parkedClip={clip.path.includes("/SentryClips/")}
         />
-        {panel}
+        {!fullscreen && panel}
       </div>
 
       {/* Above the controls rather than over the cameras, where it would
           cover the dashboard. */}
-      <ViewerNotice
+      {!fullscreen && <ViewerNotice
         archiving={archiving}
         reduced={player.reduced}
         onPlayAll={() => player.setAllCameras(true)}
         onDismiss={onDismissArchiving}
         className="shrink-0"
-      />
+      />}
 
+      <div className={cn(fullscreen && "absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/80 to-transparent p-2 transition-opacity", fullscreen && !controlsShown && "pointer-events-none opacity-0")}>
       <ControlBar
         player={controls}
         stamp={currentSet?.timestamp ?? ""}
@@ -371,6 +385,7 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
         fullscreen={fullscreen}
         onFullscreen={toggleFullscreen}
       />
+      </div>
     </div>
   )
 }

@@ -192,7 +192,7 @@ export default function ClipsPanel({
                   </div>
                 </button>
                 {category === "Drives" && clip.tripId != null && (
-                  <a href={`/trips/${clip.tripId}`} className="px-2.5 text-[10px] text-blue-300">Open trip</a>
+                  <a href={`/trips/${clip.tripId}`} className="inline-flex min-h-11 min-w-11 items-center px-2.5 text-[10px] text-blue-300">Open trip</a>
                 )}
                 {/* Recent clips are rotated by the car and grouped by day here;
                     there is no folder of their own to delete. */}
@@ -238,7 +238,7 @@ export default function ClipsPanel({
           <button
             onClick={onLoadMore}
             disabled={loadingMore}
-            className="mt-1 w-full rounded-lg px-2 py-1.5 text-[11px] font-medium text-slate-400 transition-colors hover:bg-white/5 hover:text-slate-200 disabled:opacity-50"
+            className="mt-1 min-h-11 w-full rounded-lg px-2 py-1.5 text-[11px] font-medium text-slate-400 transition-colors hover:bg-white/5 hover:text-slate-200 disabled:opacity-50"
           >
             {loadingMore ? (
               <span className="flex items-center justify-center gap-1.5">

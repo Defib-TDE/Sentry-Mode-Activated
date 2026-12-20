@@ -1107,3 +1107,16 @@ span.bg-blue-500 { color: var(--accent-on, #fff); }
 
 .viewer-buffering { animation: viewer-buffering-in .2s ease-out .4s both; }
 @keyframes viewer-buffering-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* Every control keeps a 44 px hit area. The drawing can stay smaller. */
+button, a, [role="button"], [role="slider"], input, select, summary {
+  min-height: 44px;
+  min-width: 44px;
+}
+.leaflet-control-zoom a, .leaflet-control-attribution a, .leaflet-marker-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px !important;
+  min-height: 44px !important;
+}
