@@ -38,39 +38,37 @@ fn cache_key(lat: f64, lon: f64) -> String {
 }
 
 /// Group routes into drives and collect endpoints whose place name is missing.
+/// The time window comes from the clip path, the same way the drives list
+/// does. `routes.start_ts` is not used: on a real database that column is empty.
 fn missing(conn: &Connection) -> rusqlite::Result<Vec<Vec<Endpoint>>> {
     let mut stmt = conn.prepare(
-        "SELECT file, start_ts, end_ts, first_lat, first_lon, location_name_start, location_name_end
-         FROM routes WHERE start_ts IS NOT NULL ORDER BY start_ts",
+        "SELECT file, first_lat, first_lon, location_name_start, location_name_end
+         FROM routes",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok((
             row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, Option<i64>>(2)?.unwrap_or(0),
-            row.get::<_, Option<f64>>(3)?,
-            row.get::<_, Option<f64>>(4)?,
-            row.get::<_, Option<String>>(5)?,
-            row.get::<_, Option<String>>(6)?,
+            row.get::<_, Option<f64>>(1)?,
+            row.get::<_, Option<f64>>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, Option<String>>(4)?,
         ))
     })?;
-    let mut drives: Vec<
-        Vec<(
-            String,
-            i64,
-            i64,
-            Option<f64>,
-            Option<f64>,
-            Option<String>,
-            Option<String>,
-        )>,
-    > = Vec::new();
+    let mut placed = Vec::new();
     for row in rows {
         let row = row?;
+        let Some((start, _end)) = sentryusb_drives::aggregate_telemetry::window_for_route_file(&row.0) else {
+            continue;
+        };
+        placed.push((row.0, start, row.1, row.2, row.3, row.4));
+    }
+    placed.sort_by_key(|row| row.1);
+    let mut drives: Vec<Vec<(String, i64, Option<f64>, Option<f64>, Option<String>, Option<String>)>> = Vec::new();
+    for row in placed {
         let split = drives
             .last()
             .and_then(|drive| drive.last())
-            .is_none_or(|prev| row.1 - prev.2 > GAP_SECS);
+            .is_none_or(|prev| row.1 - prev.1 > GAP_SECS);
         if split {
             drives.push(Vec::new());
         }
@@ -81,8 +79,8 @@ fn missing(conn: &Connection) -> rusqlite::Result<Vec<Vec<Endpoint>>> {
         let Some(first) = drive.first() else { continue };
         let Some(last) = drive.last() else { continue };
         let mut ends = Vec::new();
-        if first.5.as_deref().unwrap_or("").is_empty() {
-            if let (Some(lat), Some(lon)) = (first.3, first.4) {
+        if first.4.as_deref().unwrap_or("").is_empty() {
+            if let (Some(lat), Some(lon)) = (first.2, first.3) {
                 ends.push(Endpoint {
                     file: first.0.clone(),
                     start: true,
@@ -91,8 +89,8 @@ fn missing(conn: &Connection) -> rusqlite::Result<Vec<Vec<Endpoint>>> {
                 });
             }
         }
-        if last.6.as_deref().unwrap_or("").is_empty() {
-            if let (Some(lat), Some(lon)) = (last.3, last.4) {
+        if last.5.as_deref().unwrap_or("").is_empty() {
+            if let (Some(lat), Some(lon)) = (last.2, last.3) {
                 ends.push(Endpoint {
                     file: last.0.clone(),
                     start: false,
@@ -194,12 +192,7 @@ pub async fn run(State(state): State<AppState>, Json(body): Json<RunBody>) -> Re
                     let store = store.clone();
                     let wrote = tokio::task::spawn_blocking(move || {
                         store.with_locked_conn(|conn| {
-                            let sql = if start {
-                                "UPDATE routes SET location_name_start = ?1 WHERE file = ?2 AND (location_name_start IS NULL OR location_name_start = '')"
-                            } else {
-                                "UPDATE routes SET location_name_end = ?1 WHERE file = ?2 AND (location_name_end IS NULL OR location_name_end = '')"
-                            };
-                            conn.execute(sql, rusqlite::params![name, file])
+                            write_name(conn, &file, start, &name)
                         })
                     }).await;
                     if matches!(wrote, Ok(Ok(n)) if n > 0) {
@@ -229,6 +222,15 @@ pub async fn run(State(state): State<AppState>, Json(body): Json<RunBody>) -> Re
         })),
     )
         .into_response()
+}
+
+fn write_name(conn: &Connection, file: &str, start: bool, name: &str) -> rusqlite::Result<usize> {
+    let sql = if start {
+        "UPDATE routes SET location_name_start = ?1 WHERE file = ?2 AND (location_name_start IS NULL OR location_name_start = '')"
+    } else {
+        "UPDATE routes SET location_name_end = ?1 WHERE file = ?2 AND (location_name_end IS NULL OR location_name_end = '')"
+    };
+    conn.execute(sql, rusqlite::params![name, file])
 }
 
 fn backup_db(store: &sentryusb_drives::DriveStore) -> Result<String, String> {
@@ -355,5 +357,81 @@ mod tests {
         );
         let body = preview_body(&drives).to_string();
         assert!(!body.contains("kept"));
+    }
+
+    fn insert_route(conn: &Connection, file: &str, named: bool) {
+        conn.execute(
+            "INSERT INTO routes (file, date_dir, point_count, start_ts, end_ts, first_lat, first_lon, points_blob, updated_at, location_name_start, location_name_end)
+             VALUES (?1, 'RecentClips', 1, NULL, NULL, ?2, ?3, X'00', 1, ?4, ?4)",
+            rusqlite::params![
+                file,
+                10.0_f64,
+                20.0_f64,
+                if named { Some("kept") } else { None },
+            ],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn empty_start_ts_still_groups_four_unnamed_drives() {
+        let conn = Connection::open_in_memory().unwrap();
+        sentryusb_drives::schema::migrate(&conn).unwrap();
+        // Four drives, two clips each. Clip times are more than five minutes apart
+        // between drives. start_ts stays empty, as on the Pi.
+        for stamp in [
+            "2026-12-19_08-00-00",
+            "2026-12-19_08-01-00",
+            "2026-12-19_09-00-00",
+            "2026-12-19_09-01-00",
+            "2026-12-19_10-00-00",
+            "2026-12-19_10-01-00",
+            "2026-12-19_11-00-00",
+            "2026-12-19_11-01-00",
+        ] {
+            insert_route(
+                &conn,
+                &format!("RecentClips/2026-12-19/{stamp}-front.mp4"),
+                false,
+            );
+        }
+        insert_route(&conn, "RecentClips/2026-12-19/2026-12-19_12-00-00-front.mp4", true);
+        insert_route(&conn, "RecentClips/unplaced.mp4", false);
+
+        let drives = missing(&conn).unwrap();
+        assert_eq!(drives.len(), 4);
+        assert_eq!(drives.iter().map(Vec::len).sum::<usize>(), 8);
+
+        for drive in &drives {
+            for end in drive {
+                assert_eq!(write_name(&conn, &end.file, end.start, "Place").unwrap(), 1);
+            }
+        }
+        let named: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM routes WHERE location_name_start = 'Place' OR location_name_end = 'Place'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(named, 8);
+        let kept: String = conn
+            .query_row(
+                "SELECT location_name_start FROM routes WHERE file LIKE '%12-00-00%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, "kept");
+
+        assert!(missing(&conn).unwrap().is_empty());
+        let again = write_name(
+            &conn,
+            "RecentClips/2026-12-19/2026-12-19_08-00-00-front.mp4",
+            true,
+            "Other",
+        )
+        .unwrap();
+        assert_eq!(again, 0);
     }
 }
