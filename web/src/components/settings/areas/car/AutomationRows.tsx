@@ -24,6 +24,9 @@ export function AutomationRows() {
       <SwitchRow settingKey="AUTO_SENTRY_GEOFENCE" label="Auto Sentry when away from home" hint="Uses the home location already saved. Travel Mode keeps Sentry from being turned off. No lock or unlock." fallback="false" />
       <SwitchRow settingKey="BLE_KEEP_AWAKE_SMART" label="Smarter keep-awake" hint="Skips the nudge when Sentry or charging already holds the car, and waits longer between nudges." fallback="false" />
       <SwitchRow settingKey="SENTRY_EVENT_CONTEXT" label="Lock and door on Sentry events" hint="Adds whether the car was locked and whether a door was open. Does not lock the car." fallback="false" />
+      <SwitchRow settingKey="BLE_TRIP_LOG_GAP_FILL" label="Fill short gaps in the trip and charging log" hint="Off until you turn it on. Fills a hole of up to nine minutes when the car was charging or the odometer moved. Does not invent a place name." fallback="false" />
+      <SwitchRow settingKey="SCHEDULED_CABIN_WARM" label="Warm the cabin on a schedule" hint="Off until you turn it on. At home, while parked, turns climate on at the time below and off afterward. Does not start, lock, or unlock the car." fallback="false" />
+      <TimeRow settingKey="CABIN_WARM_AT" label="Warm the cabin at" />
     </>
   )
 }

@@ -1,3 +1,4 @@
+import { PlaceBackfill } from "@/components/settings/areas/footage/PlaceBackfill"
 import { ArchiveDestination } from "@/components/settings/areas/footage/ArchiveDestination"
 import { ArchiveNowButton } from "@/components/settings/areas/footage/ArchiveNowButton"
 import { CarDrives } from "@/components/settings/areas/footage/CarDrives"
@@ -81,6 +82,7 @@ export default function FootageArea() {
           </>
         )}
       </AdvancedGroup>
+      <PlaceBackfill />
     </>
   )
 }

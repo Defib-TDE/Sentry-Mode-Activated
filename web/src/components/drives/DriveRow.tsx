@@ -1,4 +1,5 @@
 import { Robot2Icon, ScheduleIcon, SettingsRemoteIcon, SpeedIcon, VerifiedUserIcon } from "@/components/icons"
+import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { cn } from "@/lib/utils"
 import { formatDistance, formatDuration, formatPercent } from "@/lib/drive-format"
@@ -6,6 +7,7 @@ import type { DriveSummary } from "@/types/drives"
 import { DualPinBlock } from "./DualPinBlock"
 import { MiniRouteMap } from "./MiniRouteMap"
 import { TagPopover } from "./TagPopover"
+import { TripPlayer } from "./TripPlayer"
 
 interface DriveRowProps {
   drive: DriveSummary
@@ -29,6 +31,7 @@ export function DriveRow({
   onTagsChange,
 }: DriveRowProps) {
   const navigate = useNavigate()
+  const [playing, setPlaying] = useState(false)
   const onCardClick = () => {
     if (selectMode) {
       onToggleSelected(drive.id)
@@ -157,6 +160,8 @@ export function DriveRow({
           <MiniRouteMap status={routeStatus} points={routePoints} source={drive.source} />
         </div>
       </div>
+      <button type="button" className="min-h-11 rounded-full bg-white/10 px-3 text-sm text-slate-100" onClick={(event) => { event.stopPropagation(); setPlaying(true) }}>Play footage</button>
+      {playing && <TripPlayer startTime={drive.startTime} endTime={drive.endTime} onClose={() => setPlaying(false)} />}
     </div>
   )
 }

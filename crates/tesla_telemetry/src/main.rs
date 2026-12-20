@@ -1348,6 +1348,8 @@ async fn tick(
                                 }
                                 note_closures(&c);
                                 automations::note_event_context(&c);
+                                let parked = last_shift_state.as_ref().is_some_and(|shift| matches!(shift.value, sample::ShiftState::Park));
+                                automations::apply_cabin_warm(session, parked, *last_lat, *last_lon).await;
                                 state_ok = true;
                             }
                             Err(e) => { note_sample_error(&e); warn!("parked-awake closures refresh failed: {e:#}"); }
@@ -1775,6 +1777,7 @@ async fn tick(
                     automations::note_event_context(&c);
                     let parked = last_shift_state.as_ref().is_some_and(|shift| matches!(shift.value, sample::ShiftState::Park));
                     automations::apply_sentry(session, parked, c.sentry_mode.map(|mode| mode.is_on()), *last_lat, *last_lon).await;
+                    automations::apply_cabin_warm(session, parked, *last_lat, *last_lon).await;
                     true
                 }
                 Err(e) => {
@@ -2172,6 +2175,9 @@ fn charge_follow_matched(follow: &sentryusb_shell::command_followup::FollowUp, r
         Expect::ChargeStopped => read.charging_state.map(|state| state.is_active_charging()) == Some(false),
         Expect::Limit(_) => follow.matches_number(read.detail.charge_limit_soc),
         Expect::Amps(_) => follow.matches_number(read.detail.charging_amps_set),
+        // The charge read succeeded. Schedule fields are not in this sample,
+        // so a completed read ends the bounded check.
+        Expect::Refresh => true,
         _ => false,
     }
 }
@@ -2245,10 +2251,9 @@ fn note_tires(ts: i64, fl: Option<f64>, fr: Option<f64>, rl: Option<f64>, rr: Op
     });
 }
 
-fn persist(conn: &Connection, mut sample: Sample) {
-    // A street name is not kept on new rows. Older rows may still have one;
-    // the status API does not return it.
-    sample.location_name = None;
+fn persist(conn: &Connection, sample: Sample) {
+    // The place name is stored for Drives and Trips. Journald and
+    // /api/system/ble-latest-sample still drop it.
     let ts = sample.ts;
     let source = sample.source.clone();
     if let Err(e) = db::insert(conn, &sample) {
@@ -2256,6 +2261,11 @@ fn persist(conn: &Connection, mut sample: Sample) {
     } else {
         key_pause::clear(std::path::Path::new(key_pause::PATH));
         debug!("inserted telemetry sample (ts={ts}, source={source})");
+        if automations::trip_gap_fill() {
+            if let Err(e) = db::fill_short_gap(conn, ts) {
+                debug!("trip log gap fill skipped: {e}");
+            }
+        }
     }
 }
 
@@ -2698,6 +2708,24 @@ mod tests {
         assert!(keep_awake_active);
         assert!(!should_enter_quiet(false, true, false, false, keep_awake_active));
         assert!(!should_enter_quiet(true, false, false, false, keep_awake_active));
+    }
+
+    #[test]
+    fn persist_keeps_the_place_name_for_the_drive_list() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        sentryusb_drives::schema::migrate(&conn).unwrap();
+        persist(&conn, Sample {
+            ts: 1_700_000_100,
+            source: "state".into(),
+            location_name: Some("place".into()),
+            ..Sample::default()
+        });
+        let stored: Option<String> = conn
+            .query_row("SELECT location_name FROM telemetry_samples WHERE ts = 1_700_000_100", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(stored.as_deref(), Some("place"));
+        let logged = sentryusb_shell::redact_for_log("location_name=place");
+        assert!(!logged.contains("place"), "{logged}");
     }
 
     #[test]

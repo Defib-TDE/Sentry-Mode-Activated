@@ -143,6 +143,9 @@ export const SETTINGS_META: Record<string, SettingMeta> = {
   AUTO_SENTRY_GEOFENCE: live("car", "Auto Sentry by home or away", { values: ON_OFF }),
   BLE_KEEP_AWAKE_SMART: live("car", "Smarter keep-awake", { values: ON_OFF }),
   SENTRY_EVENT_CONTEXT: live("car", "Lock and door on Sentry events", { values: ON_OFF }),
+  BLE_TRIP_LOG_GAP_FILL: live("car", "Fill short gaps in the trip and charging log", { values: ON_OFF }),
+  SCHEDULED_CABIN_WARM: live("car", "Warm the cabin on a schedule", { values: ON_OFF }),
+  CABIN_WARM_AT: live("car", "Warm the cabin at"),
 
   // ── Network & Remote Access ──
   // The Pi takes the new name when it is saved (apply_saved_hostname).
@@ -189,6 +192,7 @@ export const SETTINGS_META: Record<string, SettingMeta> = {
   WEB_USERNAME: setup("security", "Web username", { secret: true }),
   WEB_PASSWORD: setup("security", "Web password", { secret: true }),
   analytics_opt_in: pref("security", "Device counting"),
+  SIGNIN_ALERTS: live("security", "Alert on a new sign-in device", { values: ON_OFF }),
 
   // ── System & Maintenance ──
   ENERGY_PAGE_ENABLED: live("system", "Energy page", { values: ON_OFF }),

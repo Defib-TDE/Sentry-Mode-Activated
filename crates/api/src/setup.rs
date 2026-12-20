@@ -258,6 +258,7 @@ pub async fn save_setup_config(
         Ok(()) => {
             if let (Some(presented), Some(stored)) = (presented_password, stored_password) {
                 s.auth.note_saved_password(&presented, &stored, same_password);
+                crate::signin_audit::record("password_change", "", "", "", false);
             }
             // HOME_ASSISTANT_ENABLED applies as soon as it is saved.
             crate::integration::reload_setting(&s.auth);

@@ -4,7 +4,7 @@ export interface QuickControl {
   id: string
   label: string
   /** Opens a sheet instead of sending one command. */
-  sheet?: "climate" | "sentry" | "port" | "windows" | "frunk" | "trunk" | "flash" | "honk" | "charging" | "media" | "wake"
+  sheet?: "climate" | "sentry" | "port" | "windows" | "frunk" | "trunk" | "flash" | "honk" | "charging" | "media" | "wake" | "schedule"
   park?: boolean
 }
 
@@ -20,6 +20,7 @@ export const QUICK_CATALOG: QuickControl[] = [
   { id: "charging", label: "Charging", sheet: "charging" },
   { id: "media", label: "Media", sheet: "media" },
   { id: "wake", label: "Wake", sheet: "wake" },
+  { id: "schedule", label: "Schedules", sheet: "schedule" },
 ]
 
 export const QUICK_DEFAULT = ["climate", "charge_port", "sentry", "windows", "frunk", "flash"]

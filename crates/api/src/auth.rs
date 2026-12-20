@@ -27,12 +27,25 @@ struct AuthInner {
     /// When set, a successful sign-in may replace a plaintext password with
     /// its hash. Tests leave this off so they never touch a config file.
     persist_hash: bool,
-    sessions: RwLock<HashMap<String, SystemTime>>,
+    sessions: RwLock<HashMap<String, LiveSession>>,
     sessions_file: PathBuf,
     devices_file: PathBuf,
     /// The Home Assistant integration's switch and access keys. A key opens
     /// `/api/integration/*` and nothing else; see `auth_middleware`.
     integration: crate::integration::Access,
+}
+
+/// One signed-in browser. The token is the map key and never leaves the server.
+#[derive(Clone)]
+struct LiveSession {
+    expires: SystemTime,
+    created: i64,
+    last_seen: i64,
+    device: String,
+}
+
+fn unix_secs(time: SystemTime) -> i64 {
+    time.duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 /// Why a sign-in was turned away.
@@ -202,6 +215,11 @@ impl AuthState {
 
     /// Create a new session token.
     pub fn create_session(&self) -> Option<String> {
+        self.create_session_for("")
+    }
+
+    /// Create a session and remember the device label for the Security page.
+    pub fn create_session_for(&self, agent: &str) -> Option<String> {
         let rng = SystemRandom::new();
         let mut bytes = [0u8; 32];
         if rng.fill(&mut bytes).is_err() {
@@ -209,23 +227,89 @@ impl AuthState {
             return None;
         }
         let token = hex::encode(bytes);
-
-        let expiry = SystemTime::now() + SESSION_TTL;
+        let now = SystemTime::now();
+        let created = unix_secs(now);
+        let session = LiveSession {
+            expires: now + SESSION_TTL,
+            created,
+            last_seen: created,
+            device: crate::signin_audit::device_label(agent),
+        };
         if let Ok(mut sessions) = self.inner.sessions.write() {
-            sessions.insert(token.clone(), expiry);
+            sessions.insert(token.clone(), session);
         }
         self.save_to_disk();
         Some(token)
     }
 
-    /// Validate a session token.
+    /// Validate a session token and note that this browser was seen.
     pub fn validate_session(&self, token: &str) -> bool {
+        let now = SystemTime::now();
+        let now_unix = unix_secs(now);
+        let mut persist = false;
+        let ok = if let Ok(mut sessions) = self.inner.sessions.write() {
+            match sessions.get_mut(token) {
+                Some(session) if now < session.expires => {
+                    if now_unix.saturating_sub(session.last_seen) >= 60 {
+                        session.last_seen = now_unix;
+                        persist = true;
+                    }
+                    true
+                }
+                _ => false,
+            }
+        } else {
+            false
+        };
+        if persist {
+            self.save_to_disk();
+        }
+        ok
+    }
+
+    /// Sessions for the Security page. The full token stays on the server.
+    pub fn session_list(&self, current: &str) -> serde_json::Value {
+        let now = SystemTime::now();
+        let mut rows = Vec::new();
         if let Ok(sessions) = self.inner.sessions.read() {
-            if let Some(expiry) = sessions.get(token) {
-                return SystemTime::now() < *expiry;
+            for (token, session) in sessions.iter() {
+                if now >= session.expires { continue; }
+                let prefix = crate::signin_audit::prefix(token);
+                rows.push(serde_json::json!({
+                    "session": prefix,
+                    "device": session.device,
+                    "created": session.created,
+                    "last_seen": session.last_seen,
+                    "expires": unix_secs(session.expires),
+                    "current": token == current,
+                }));
             }
         }
-        false
+        serde_json::json!({ "sessions": rows })
+    }
+
+    pub fn revoke_prefix(&self, prefix: &str) -> bool {
+        let mut removed = false;
+        if let Ok(mut sessions) = self.inner.sessions.write() {
+            let keys: Vec<String> = sessions.keys().filter(|token| crate::signin_audit::prefix(token) == prefix).cloned().collect();
+            for key in keys {
+                sessions.remove(&key);
+                removed = true;
+            }
+        }
+        if removed { self.save_to_disk(); }
+        removed
+    }
+
+    pub fn revoke_others(&self, current: &str) -> usize {
+        let mut count = 0;
+        if let Ok(mut sessions) = self.inner.sessions.write() {
+            let keys: Vec<String> = sessions.keys().filter(|token| token.as_str() != current).cloned().collect();
+            count = keys.len();
+            for key in keys { sessions.remove(&key); }
+        }
+        if count > 0 { self.save_to_disk(); }
+        count
     }
 
     /// Remove a session.
@@ -251,8 +335,9 @@ impl AuthState {
                 let mut removed = 0;
                 if let Ok(mut sessions) = state.inner.sessions.write() {
                     let now = SystemTime::now();
-                    sessions.retain(|_, expiry| {
-                        if now >= *expiry {
+                    sessions.retain(|token, session| {
+                        if now >= session.expires {
+                            crate::signin_audit::record("session_expired", "", "", token, false);
                             removed += 1;
                             false
                         } else {
@@ -288,10 +373,10 @@ impl AuthState {
         let mut loaded = 0;
         if let Ok(mut sessions) = self.inner.sessions.write() {
             let now = SystemTime::now();
-            for (token, unix) in stored.sessions {
-                let expiry = UNIX_EPOCH + Duration::from_secs(unix as u64);
-                if now < expiry {
-                    sessions.insert(token, expiry);
+            for (token, saved) in stored.sessions {
+                let session = saved.into_live();
+                if now < session.expires {
+                    sessions.insert(token, session);
                     loaded += 1;
                 }
             }
@@ -306,14 +391,16 @@ impl AuthState {
         if path.as_os_str().is_empty() {
             return;
         }
-        let sessions: HashMap<String, i64> = if let Ok(sessions) = self.inner.sessions.read() {
+        let sessions: HashMap<String, SavedSession> = if let Ok(sessions) = self.inner.sessions.read() {
             sessions
                 .iter()
-                .filter_map(|(token, expiry)| {
-                    expiry
-                        .duration_since(UNIX_EPOCH)
-                        .ok()
-                        .map(|d| (token.clone(), d.as_secs() as i64))
+                .map(|(token, session)| {
+                    (token.clone(), SavedSession::Detail {
+                        expires: unix_secs(session.expires),
+                        created: session.created,
+                        last_seen: session.last_seen,
+                        device: session.device.clone(),
+                    })
                 })
                 .collect()
         } else {
@@ -347,7 +434,42 @@ impl AuthState {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct StoredSessions {
     login: String,
-    sessions: HashMap<String, i64>,
+    sessions: HashMap<String, SavedSession>,
+}
+
+/// Older session files stored only the expiry. New files keep the device and times.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+enum SavedSession {
+    Expiry(i64),
+    Detail {
+        expires: i64,
+        #[serde(default)]
+        created: i64,
+        #[serde(default)]
+        last_seen: i64,
+        #[serde(default)]
+        device: String,
+    },
+}
+
+impl SavedSession {
+    fn into_live(self) -> LiveSession {
+        match self {
+            SavedSession::Expiry(expires) => LiveSession {
+                expires: UNIX_EPOCH + Duration::from_secs(expires.max(0) as u64),
+                created: 0,
+                last_seen: 0,
+                device: "Unknown device".into(),
+            },
+            SavedSession::Detail { expires, created, last_seen, device } => LiveSession {
+                expires: UNIX_EPOCH + Duration::from_secs(expires.max(0) as u64),
+                created,
+                last_seen: if last_seen > 0 { last_seen } else { created },
+                device: if device.is_empty() { "Unknown device".into() } else { device },
+            },
+        }
+    }
 }
 
 /// Initialize authentication from the config file.
@@ -830,10 +952,12 @@ pub async fn handle_login(
     match auth.check_login(&ip, &req.username, &req.password) {
         Ok(()) => {}
         Err(LoginRefusal::RateLimited) => {
+            crate::signin_audit::record("login_rate_limited", &ip, &label, "", false);
             return (StatusCode::TOO_MANY_REQUESTS, Json(serde_json::json!({ "error": RATE_LIMITED_MESSAGE })))
                 .into_response();
         }
         Err(LoginRefusal::WrongCredentials) => {
+            crate::signin_audit::record("login_failed", &ip, &label, "", false);
             return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": "Invalid username or password"}))).into_response();
         }
     }
@@ -841,9 +965,13 @@ pub async fn handle_login(
     if let Some(token) = extract_cookie(&existing, SESSION_COOKIE_NAME) {
         auth.remove_session(token);
     }
+    let before = auth.password_now();
     auth.upgrade_stored_password();
+    if !crate::password::is_hash(&before) && crate::password::is_hash(&auth.password_now()) {
+        crate::signin_audit::record("password_hash_upgrade", &ip, &label, "", false);
+    }
 
-    let token = match auth.create_session() {
+    let token = match auth.create_session_for(&label) {
         Some(token) => token,
         None => {
             return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": "Failed to create session"}))).into_response();
@@ -854,7 +982,9 @@ pub async fn handle_login(
     if let Ok(value) = session_cookie(&token, https).parse() {
         response.headers_mut().append(axum::http::header::SET_COOKIE, value);
     }
+    crate::signin_audit::record("login_ok", &ip, &label, &token, req.remember);
     if req.remember {
+        crate::signin_audit::record("remembered_device", &ip, &label, &token, true);
         if let Some(device) = auth.devices().issue(&label, crate::remembered::unix_now()) {
             if let Ok(value) = device_cookie(&device).parse() {
                 response.headers_mut().append(axum::http::header::SET_COOKIE, value);
@@ -876,6 +1006,7 @@ pub async fn handle_logout(
         .unwrap_or("");
 
     if let Some(token) = extract_cookie(cookie_header, SESSION_COOKIE_NAME) {
+        crate::signin_audit::record("logout", "", "", token, false);
         auth.remove_session(token);
     }
     if let Some(token) = extract_cookie(cookie_header, crate::remembered::COOKIE_NAME) {

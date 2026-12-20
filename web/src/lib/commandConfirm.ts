@@ -8,7 +8,7 @@ export const STATELESS_SENT_MS = 2_000
 export type WatchKind =
   | "climate" | "sentry" | "port" | "temp"
   | "windows" | "frunk" | "trunk" | "charge" | "limit" | "amps"
-  | "seat" | "cool" | "wheel" | "defrost" | "keeper" | "overheat" | "auto"
+  | "seat" | "cool" | "wheel" | "defrost" | "keeper" | "overheat" | "auto" | "volume" | "schedule"
 
 export function pendingLabel(kind: WatchKind, expectOn: boolean): string {
   if (kind === "temp") return "Setting…"

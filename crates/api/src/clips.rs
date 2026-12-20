@@ -254,6 +254,137 @@ fn sentry_context_for(dir_name: &str) -> Option<serde_json::Value> {
     best.map(|(_, value)| value)
 }
 
+fn stamp_unix(stamp: &str) -> Option<i64> {
+    chrono::NaiveDateTime::parse_from_str(stamp, "%Y-%m-%d_%H-%M-%S")
+        .ok()
+        .map(|time| time.and_utc().timestamp())
+}
+
+/// Clip names are the car's local clock. Telemetry timestamps are Unix time.
+fn stamp_local_unix(stamp: &str) -> Option<i64> {
+    let naive = chrono::NaiveDateTime::parse_from_str(stamp, "%Y-%m-%d_%H-%M-%S").ok()?;
+    naive.and_local_timezone(chrono::Local).single().map(|time| time.timestamp())
+}
+
+/// Miles from the first and last odometer readings inside the drive, when the
+/// telemetry log has them. Coordinates are not read.
+fn drive_miles(start: &str, end: &str) -> Option<f64> {
+    let from = stamp_local_unix(start)?;
+    let to = stamp_local_unix(end)? + 60;
+    let path = std::path::Path::new(sentryusb_drives::DEFAULT_DB_PATH);
+    if !path.is_file() {
+        return None;
+    }
+    let conn = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let _ = conn.busy_timeout(std::time::Duration::from_secs(2));
+    let first: f64 = conn
+        .query_row(
+            "SELECT odometer_mi FROM telemetry_samples WHERE ts >= ?1 AND ts <= ?2 AND odometer_mi IS NOT NULL ORDER BY ts ASC LIMIT 1",
+            rusqlite::params![from, to],
+            |row| row.get(0),
+        )
+        .ok()?;
+    let last: f64 = conn
+        .query_row(
+            "SELECT odometer_mi FROM telemetry_samples WHERE ts >= ?1 AND ts <= ?2 AND odometer_mi IS NOT NULL ORDER BY ts DESC LIMIT 1",
+            rusqlite::params![from, to],
+            |row| row.get(0),
+        )
+        .ok()?;
+    let miles = last - first;
+    (miles > 0.05).then_some((miles * 10.0).round() / 10.0)
+}
+
+fn event_reason(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join("event.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|value| value.get("reason").and_then(|reason| reason.as_str()).map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// Saved clips, Sentry alerts, and honks that fall inside the drive.
+fn drive_markers(start: &str, end: &str) -> Vec<serde_json::Value> {
+    let Some(from) = stamp_unix(start) else { return Vec::new() };
+    let Some(to) = stamp_unix(end).map(|stamp| stamp + 60) else { return Vec::new() };
+    let mut markers = Vec::new();
+    for (category, fallback) in [("SavedClips", "saved"), ("SentryClips", "sentry")] {
+        let root = Path::new(TESLACAM_DIR).join(category);
+        for name in enumerate_event_dirs(&root) {
+            let Some(at) = stamp_unix(&name) else { continue };
+            if at < from || at > to {
+                continue;
+            }
+            let reason = event_reason(&root.join(&name)).to_ascii_lowercase();
+            let kind = if reason.contains("honk") { "honk" } else { fallback };
+            markers.push(serde_json::json!({
+                "kind": kind,
+                "stamp": name,
+                "offset_sec": at - from,
+            }));
+        }
+    }
+    markers.sort_by_key(|marker| marker.get("offset_sec").and_then(|value| value.as_i64()).unwrap_or(0));
+    markers
+}
+
+/// Driving footage grouped into drives. A new drive starts after five minutes
+/// with no clip. Read-only: clips are not moved.
+pub async fn get_drive_clips() -> (StatusCode, Json<serde_json::Value>) {
+    let root = std::path::Path::new(TESLACAM_DIR).join("RecentClips");
+    let mut stamps: Vec<(String, String, Vec<String>)> = Vec::new();
+    for day in enumerate_event_dirs(&root) {
+        let files = mp4_names(&root.join(&day));
+        let mut by_stamp: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        for file in files {
+            if let Some(stamp) = clip_stamp(&file) {
+                by_stamp.entry(stamp.to_string()).or_default().push(format!("{day}/{file}"));
+            }
+        }
+        for (stamp, files) in by_stamp {
+            stamps.push((stamp, day.clone(), files));
+        }
+    }
+    stamps.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut drives = Vec::new();
+    let mut current: Vec<(String, Vec<String>)> = Vec::new();
+    let mut last: Option<i64> = None;
+    for (stamp, _day, files) in stamps {
+        let ts = chrono::NaiveDateTime::parse_from_str(&stamp, "%Y-%m-%d_%H-%M-%S").ok().map(|t| t.and_utc().timestamp());
+        if let (Some(prev), Some(now)) = (last, ts) {
+            if now - prev > 5 * 60 && !current.is_empty() {
+                drives.push(drive_entry(&current));
+                current.clear();
+            }
+        }
+        current.push((stamp, files));
+        if ts.is_some() { last = ts; }
+    }
+    if !current.is_empty() { drives.push(drive_entry(&current)); }
+    drives.reverse();
+    (StatusCode::OK, Json(serde_json::json!({ "drives": drives })))
+}
+
+fn drive_entry(parts: &[(String, Vec<String>)]) -> serde_json::Value {
+    let start = parts.first().map(|p| p.0.clone()).unwrap_or_default();
+    let end = parts.last().map(|p| p.0.clone()).unwrap_or_default();
+    let files: Vec<String> = parts.iter().flat_map(|p| p.1.clone()).collect();
+    let miles = drive_miles(&start, &end);
+    let markers = drive_markers(&start, &end);
+    let thumb = files.iter().find(|file| file.ends_with("-front.mp4")).cloned();
+    serde_json::json!({
+        "id": start,
+        "start": start,
+        "end": end,
+        "minutes": parts.len(),
+        "path": "/TeslaCam/RecentClips",
+        "files": files,
+        "distance_mi": miles,
+        "markers": markers,
+        "thumb": thumb,
+    })
+}
+
 /// GET /api/clips?category=RecentClips&limit=20[&before=<date>]
 pub async fn get_clips(
     State(_s): State<AppState>,

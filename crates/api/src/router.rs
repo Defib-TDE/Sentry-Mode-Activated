@@ -61,6 +61,13 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/auth/check", get(crate::auth::handle_auth_check))
         .route("/api/auth/devices", get(crate::auth::handle_devices))
         .route("/api/auth/devices/{id}", axum::routing::delete(crate::auth::handle_revoke_device))
+        .route("/api/auth/audit", get(crate::signin_audit::list))
+        .route("/api/auth/sessions", get(crate::signin_audit::sessions))
+        .route("/api/auth/sessions/revoke", post(crate::signin_audit::revoke))
+        .route("/api/auth/sessions/revoke-others", post(crate::signin_audit::revoke_others))
+        .route("/api/drives/place-backfill", get(crate::place_backfill::preview).post(crate::place_backfill::run))
+        .route("/api/drives/place-backfill/backup", get(crate::place_backfill::download))
+        .route("/api/clips/drives", get(crate::clips::get_drive_clips))
         // Setup
         .route("/api/setup/status", get(crate::setup::get_setup_status))
         .route("/api/setup/config", get(crate::setup::get_setup_config).put(crate::setup::save_setup_config))

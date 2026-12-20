@@ -31,4 +31,4 @@ export const CAMERA_LABELS: Record<string, string> = {
   right_pillar: "Right Pillar",
 }
 
-export const CATEGORIES = ["RecentClips", "SavedClips", "SentryClips"] as const
+export const CATEGORIES = ["RecentClips", "SavedClips", "SentryClips", "Drives"] as const

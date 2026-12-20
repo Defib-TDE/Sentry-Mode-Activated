@@ -22,4 +22,6 @@ export const rows: SearchRow[] = [
   { id: "AUTO_SENTRY_GEOFENCE", label: "Auto Sentry by home or away", group: "Automations", keywords: "sentry geofence home away" },
   { id: "BLE_KEEP_AWAKE_SMART", label: "Smarter keep-awake", group: "Automations", keywords: "keep awake sentry charging" },
   { id: "SENTRY_EVENT_CONTEXT", label: "Lock and door on Sentry events", group: "Automations", keywords: "sentry lock door" },
+  { id: "BLE_TRIP_LOG_GAP_FILL", label: "Fill short gaps in the trip and charging log", group: "Automations", keywords: "trip charging gap" },
+  { id: "SCHEDULED_CABIN_WARM", label: "Warm the cabin on a schedule", group: "Automations", keywords: "climate cabin warm schedule" },
 ]

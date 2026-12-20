@@ -7,6 +7,11 @@ import ViewerNotice from "@/components/viewer/ViewerNotice"
 import { useArchiving } from "@/hooks/useArchiving"
 import type { ClipSet } from "@/hooks/useClipPlayer"
 import type { ClipEntry, ClipGroup } from "@/lib/api"
+import { parseClipStamp } from "@/lib/clipTime"
+
+function parseClipStampSafe(stamp: string): number {
+  return parseClipStamp(stamp) ?? Number.NaN
+}
 
 const CLIPS_PAGE_SIZE = 20
 
@@ -32,10 +37,14 @@ export default function Viewer() {
   const [groups, setGroups] = useState<ClipGroup[]>([])
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
-  const [category, setCategory] = useState("RecentClips")
+  const [category, setCategory] = useState(() => new URLSearchParams(window.location.search).get("drive") ? "Drives" : "RecentClips")
   const [selectedClip, setSelectedClip] = useState<ClipEntry | null>(null)
   const [panelOpen, setPanelOpen] = useState(true)
   const [metric, setMetric] = useState(false)
+  const [driveFrom, setDriveFrom] = useState("")
+  const [driveTo, setDriveTo] = useState("")
+  const [driveMin, setDriveMin] = useState(0)
+  const [tripIds, setTripIds] = useState<Record<string, number>>({})
   const autoOpened = useRef<string | null>(null)
 
   // Archiving shares the Pi's Wi-Fi with the video; warn while it runs.
@@ -65,11 +74,15 @@ export default function Viewer() {
   useEffect(() => {
     const controller = new AbortController()
     const summary = category === "RecentClips" ? "&summary=1" : ""
-    fetch(`/api/clips?category=${category}&limit=${CLIPS_PAGE_SIZE}${summary}`, { signal: controller.signal })
+    const url = category === "Drives" ? "/api/clips/drives" : `/api/clips?category=${category}&limit=${CLIPS_PAGE_SIZE}${summary}`
+    fetch(url, { signal: controller.signal })
       .then((r) => r.json())
-      .then((data: ClipGroup[]) => {
+      .then((data: ClipGroup[] | { drives: { id: string; start: string; end: string; minutes: number; path: string; files: string[]; distance_mi?: number | null; markers?: ClipEntry["markers"]; thumb?: string }[] }) => {
         if (controller.signal.aborted) return
-        setGroups((prev) => [...prev.filter((g) => g.name !== category), ...data])
+        const groupsNext: ClipGroup[] = category === "Drives"
+          ? [{ name: "Drives", clips: ("drives" in data ? data.drives : []).map((drive) => ({ date: drive.start, end: drive.end, path: drive.path, files: drive.files, minutes: drive.minutes, distanceMi: drive.distance_mi, markers: drive.markers, thumb: drive.thumb })) }]
+          : data as ClipGroup[]
+        setGroups((prev) => [...prev.filter((g) => g.name !== category), ...groupsNext])
         setLoading(false)
       })
       .catch(() => { if (!controller.signal.aborted) setLoading(false) })
@@ -101,6 +114,13 @@ export default function Viewer() {
     setCategory(next)
     setSelectedClip(null)
   }
+
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get("drive")
+    if (!wanted || category !== "Drives" || loading) return
+    const clip = groups.find((g) => g.name === "Drives")?.clips.find((item) => item.date === wanted)
+    if (clip) void selectClip(clip)
+  }, [category, loading, groups])
 
   useEffect(() => {
     if (loading || selectedClip || autoOpened.current) return
@@ -199,12 +219,54 @@ export default function Viewer() {
     [selectedClip],
   )
 
+  useEffect(() => {
+    if (category !== "Drives") return
+    fetch("/api/drives?limit=100")
+      .then((res) => res.ok ? res.json() : null)
+      .then((body: { drives?: { id: number; startTime: string; endTime: string }[] } | null) => {
+        const drives = groups.find((group) => group.name === "Drives")?.clips ?? []
+        const next: Record<string, number> = {}
+        for (const clip of drives) {
+          const from = parseClipStampSafe(clip.date)
+          const match = (body?.drives ?? []).find((drive) => {
+            const start = Date.parse(drive.startTime)
+            const end = Date.parse(drive.endTime)
+            return Number.isFinite(from) && Number.isFinite(start) && from <= end && from + (clip.minutes ?? 1) * 60_000 >= start
+          })
+          if (match) next[clip.date] = match.id
+        }
+        setTripIds(next)
+      })
+      .catch(() => {})
+  }, [category, groups])
+
+  const shownGroups = useMemo(() => {
+    if (category !== "Drives") return groups
+    return groups.map((group) => group.name !== "Drives" ? group : {
+      ...group,
+      clips: group.clips.filter((clip) => {
+        const day = clip.date.slice(0, 10)
+        if (driveFrom && day < driveFrom) return false
+        if (driveTo && day > driveTo) return false
+        if (driveMin > 0 && (clip.minutes ?? 0) < driveMin) return false
+        return true
+      }).map((clip) => ({ ...clip, tripId: tripIds[clip.date] })),
+    })
+  }, [category, groups, driveFrom, driveTo, driveMin, tripIds])
+
+  const driveList = shownGroups.find((group) => group.name === "Drives")?.clips ?? []
+  const driveIndex = selectedClip ? driveList.findIndex((clip) => clip.date === selectedClip.date) : -1
+
   const panel = (
     <ClipsPanel
       open={panelOpen}
       onOpenChange={setPanelOpen}
-      groups={groups}
+      groups={shownGroups}
       category={category}
+      driveFrom={driveFrom}
+      driveTo={driveTo}
+      driveMin={driveMin}
+      onDriveFilter={(next) => { setDriveFrom(next.from); setDriveTo(next.to); setDriveMin(next.min) }}
       onCategory={changeCategory}
       loading={loading}
       loadingMore={loadingMore}
@@ -221,7 +283,7 @@ export default function Viewer() {
       <ViewerHttp2Banner />
       {selectedClip && clipSets.length > 0 ? (
         <ClipPlayer
-          key={selectedClip.path}
+          key={`${selectedClip.path}:${selectedClip.date}`}
           clip={selectedClip}
           clipSets={clipSets}
           metric={metric}
@@ -232,6 +294,8 @@ export default function Viewer() {
           onPlay={foldPanel}
           archiving={archivingNotice}
           onDismissArchiving={hideNotice}
+          onPrevDrive={category === "Drives" && driveIndex >= 0 && driveIndex < driveList.length - 1 ? () => void selectClip(driveList[driveIndex + 1]) : undefined}
+          onNextDrive={category === "Drives" && driveIndex > 0 ? () => void selectClip(driveList[driveIndex - 1]) : undefined}
         />
       ) : (
         <div className="relative flex h-full items-center justify-center overflow-hidden rounded-lg bg-black/40">
