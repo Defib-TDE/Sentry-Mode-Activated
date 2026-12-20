@@ -61,7 +61,8 @@ UNIT
 apply_archive_service_shutdown | grep -q 'now stops at shutdown'
 grep -qx 'Conflicts=shutdown.target' "$SENTRYUSB_ARCHIVE_UNIT"
 grep -qx 'Before=shutdown.target' "$SENTRYUSB_ARCHIVE_UNIT"
-grep -qx 'After=mutable.mount backingfiles.mount mnt-archive.mount mnt-musicarchive.mount' "$SENTRYUSB_ARCHIVE_UNIT"
+grep -qx 'After=tmp.mount mutable.mount backingfiles.mount mnt-archive.mount mnt-musicarchive.mount' "$SENTRYUSB_ARCHIVE_UNIT"
+grep -qx 'RequiresMountsFor=/tmp' "$SENTRYUSB_ARCHIVE_UNIT"
 grep -qx 'TimeoutStopSec=25' "$SENTRYUSB_ARCHIVE_UNIT"
 # The drives come back from the car after the loop stops.
 grep -qx 'ExecStopPost=-/bin/bash /root/bin/disable_gadget.sh' "$SENTRYUSB_ARCHIVE_UNIT"

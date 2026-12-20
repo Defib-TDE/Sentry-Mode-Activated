@@ -2164,7 +2164,8 @@ apply_archive_service_shutdown() {
     local want='[Unit]
 Description=SentryUSB archiveloop service
 DefaultDependencies=no
-After=mutable.mount backingfiles.mount mnt-archive.mount mnt-musicarchive.mount
+After=tmp.mount mutable.mount backingfiles.mount mnt-archive.mount mnt-musicarchive.mount
+RequiresMountsFor=/tmp
 Conflicts=shutdown.target
 Before=shutdown.target
 

@@ -29,23 +29,23 @@ then
 fi
 
 function safesource {
-  cat <<EOF > /tmp/checksetupconf
-#!/bin/bash -eu
-source '$1' &> /tmp/checksetupconf.out
-EOF
-  chmod +x /tmp/checksetupconf
-  if ! /tmp/checksetupconf
+  local check_out
+  check_out=$(mktemp "${TMPDIR:-/tmp}/checksetupconf.XXXXXX") || return 1
+  # Same check as before: source the file under bash -eu and keep the error text.
+  if ! bash -eu -c 'source "$1"' bash "$1" &> "$check_out"
   then
     if declare -F setup_progress > /dev/null
     then
       setup_progress "Error in $1:"
-      setup_progress "$(cat /tmp/checksetupconf.out)"
+      setup_progress "$(cat "$check_out")"
     else
       echo "Error in $1:"
-      cat /tmp/checksetupconf.out
+      cat "$check_out"
     fi
+    rm -f "$check_out"
     exit 1
   fi
+  rm -f "$check_out"
   # shellcheck disable=SC1090
   source "$1"
 }
