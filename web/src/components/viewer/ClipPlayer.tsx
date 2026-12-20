@@ -27,10 +27,6 @@ const ASPECT_HW4 = 2896 / 1876
 const ASPECT_HW3 = 4 / 3
 const GAP = 3
 const CAMERAS_KEY = "viewer-cameras"
-// Telemetry waits for the cameras to have their pictures, but not for ever.
-const TELEMETRY_WAIT_MS = 1500
-const TELEMETRY_CHECK_MS = 80
-
 // Every camera at once is about 35 Mbit/s and six video decoders. Wide
 // screens start that way; phones start with the front camera and add the
 // others on a tap. Either choice, once made with the button, is remembered.
@@ -164,22 +160,9 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
   const currentSet = clipSets[segment]
   const frontUrl = currentSet?.cameras["front"] ?? ""
   const frontFile = frontUrl.startsWith(`${clip.path}/`) ? frontUrl.slice(clip.path.length + 1) : (frontUrl.split("/").pop() ?? null)
-  // Each minute's telemetry is asked for once its pictures are up. The
-  // browser keeps only six connections open to the Pi; asked for at the same
-  // moment as six cameras, the telemetry made one of them wait its turn.
-  const busy = player.busy
-  const afterPictures = useCallback((signal: AbortSignal) => new Promise<void>((resolve) => {
-    if (!busy()) { resolve(); return }
-    const started = performance.now()
-    const timer = setInterval(() => {
-      const video = document.querySelector("video[data-shown='true']") as HTMLVideoElement | null
-      const frontReady = !!video && video.readyState >= 2
-      if (!signal.aborted && !frontReady && performance.now() - started < TELEMETRY_WAIT_MS) return
-      clearInterval(timer)
-      resolve()
-    }, TELEMETRY_CHECK_MS)
-  }), [busy])
-  const { telemetry, held, frameAtTime, prefetch } = useTelemetry(clip.path, frontFile, afterPictures)
+  // Ask for telemetry as soon as the clip opens. A cache hit is a small JSON
+  // reply, and waiting for video metadata was adding hundreds of milliseconds.
+  const { telemetry, held, frameAtTime, prefetch } = useTelemetry(clip.path, frontFile)
   // The next minute's telemetry is fetched as its video starts loading.
   useEffect(() => {
     nearEnd.current = (next) => {

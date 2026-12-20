@@ -224,7 +224,7 @@ export default function Drives() {
         {list.loading && (
           <div className="flex items-center justify-center gap-2 rounded-2xl border border-white/[0.06] bg-white/[0.025] p-10 text-sm text-slate-400">
             <ProgressActivityIcon className="h-4 w-4 animate-spin" />
-            Loading drives…
+            Loading trips…
           </div>
         )}
         {list.error && !list.loading && (
