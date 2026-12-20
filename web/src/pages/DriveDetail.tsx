@@ -32,6 +32,7 @@ import {
 } from "@/lib/drive-format"
 import type { DriveDetail as DriveDetailType } from "@/types/drives"
 import { TripPlayer } from "@/components/drives/TripPlayer"
+import { footageOffset } from "@/lib/routeSeek"
 import { DriveMap } from "@/components/drives/DriveMap"
 import { DriveScrubber } from "@/components/drives/DriveScrubber"
 import { BatteryLevelIcon } from "@/components/drives/BatteryLevelIcon"
@@ -85,7 +86,9 @@ interface DriveDetailContentProps {
 }
 
 function DriveDetailContent({ drive, onSaveTags }: DriveDetailContentProps) {
-  const { setTotal } = useScrubberActions()
+  const { setTotal, setIndex } = useScrubberActions()
+  const [seekPointMs, setSeekPointMs] = useState<number | null>(null)
+  const [seekNote, setSeekNote] = useState<string | null>(null)
   // Distance/speed/temperature unit, sourced from setup config
   // (DRIVE_MAP_UNIT). Default to imperial — same default as the wizard
   // and as Drives.tsx so the first paint never shows an unintended
@@ -209,8 +212,18 @@ function DriveDetailContent({ drive, onSaveTags }: DriveDetailContentProps) {
   return (
     <>
       {footageOpen && drive.endTime && (
-        <TripPlayer startTime={drive.startTime} endTime={drive.endTime} onClose={() => setFootageOpen(false)} />
+        <TripPlayer startTime={drive.startTime} endTime={drive.endTime} seekPointMs={seekPointMs} onTime={(seconds) => {
+          let best = 0
+          let bestDelta = Infinity
+          monoPoints.forEach((point, index) => {
+            const pointSec = point[2] > 1e12 ? point[2] / 1000 - (footageOffset(drive.startTime, point[2], drive.startTime, drive.endTime ?? drive.startTime) ?? 0) : point[2] / 1000
+            const delta = Math.abs(pointSec - seconds)
+            if (delta < bestDelta) { bestDelta = delta; best = index }
+          })
+          setIndex(best)
+        }} onClose={() => setFootageOpen(false)} />
       )}
+      {seekNote && <p className="mt-2 text-sm text-amber-200">{seekNote}</p>}
       <div className="mt-3">
         <button type="button" className="min-h-11 rounded-full bg-white/10 px-3 text-sm text-slate-100" onClick={() => setFootageOpen(true)}>Play footage</button>
         <DriveViewerLink startTime={drive.startTime} endTime={drive.endTime} />
@@ -257,6 +270,19 @@ function DriveDetailContent({ drive, onSaveTags }: DriveDetailContentProps) {
             startTime={drive.startTime}
             metric={metric}
             batterySeries={batterySeries}
+            onRouteTap={(index) => {
+              const point = monoPoints[index]
+              if (!point || !drive.endTime) { setSeekNote("No footage for that moment."); return }
+              const offset = footageOffset(drive.startTime, point[2], drive.startTime, drive.endTime)
+              if (offset === null) {
+                setSeekNote("No footage for that moment.")
+                return
+              }
+              setSeekNote(null)
+              setFootageOpen(true)
+              setSeekPointMs(point[2])
+              setIndex(index)
+            }}
           />
           {/* Drive tag chip floats over the bottom-left of the map.
               Click to open the popover; when no tags, shows just a
