@@ -107,12 +107,14 @@ interface ClipPlayerProps {
   /** Set while the Pi is archiving and the user has not hidden the notice. */
   archiving?: { etaSeconds: number | null } | null
   onDismissArchiving?: () => void
+  onPrevDrive?: () => void
+  onNextDrive?: () => void
 }
 
 // The player for one clip: the cameras filling the space at their true
 // shape, cards floating over them, and one row of controls underneath.
 // Mounted afresh for each clip.
-export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownloadMinute, onDownloadHour, panel, onPlay, archiving = null, onDismissArchiving }: ClipPlayerProps) {
+export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownloadMinute, onDownloadHour, panel, onPlay, archiving = null, onDismissArchiving, onPrevDrive, onNextDrive }: ClipPlayerProps) {
   const hasPillars = useMemo(
     () => clipSets.some((set) => "left_pillar" in set.cameras || "right_pillar" in set.cameras),
     [clipSets],
@@ -164,6 +166,16 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
     () => eventPosition(eventMs, stamps, durations)?.global ?? null,
     [eventMs, stamps, durations],
   )
+  const driveMarkers = useMemo(() => (clip.markers ?? []).map((marker) => {
+    let left = marker.offset_sec
+    let sum = 0
+    for (const duration of durations) {
+      if (left <= duration) return { at: sum + Math.max(0, left), kind: marker.kind }
+      left -= duration
+      sum += duration
+    }
+    return { at: sum, kind: marker.kind }
+  }), [clip.markers, durations])
   const eventTitle = eventMs === null ? "" : [
     event?.reason ? formatEventReason(event.reason).label : "Event",
     `${formatClipDay(eventMs)}, ${formatClipClock(eventMs)}`,
@@ -293,6 +305,9 @@ export default function ClipPlayer({ clip, clipSets, metric, onDownload, onDownl
         eventGlobal={eventGlobal}
         eventTitle={eventTitle}
         onJumpToEvent={jumpToEvent}
+        markers={driveMarkers}
+        onPrevDrive={onPrevDrive}
+        onNextDrive={onNextDrive}
         onDownload={onDownload ?? (onDownloadMinute ? () => onDownloadMinute(currentSet?.timestamp ?? "") : undefined)}
         onDownloadHour={onDownloadHour ? () => onDownloadHour(currentSet?.timestamp ?? "") : undefined}
         fullscreen={fullscreen}

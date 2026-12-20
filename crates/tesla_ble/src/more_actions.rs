@@ -10,7 +10,8 @@ use crate::actions::ActionPayload;
 use crate::proto::car_server::{
     Action, AutoSeatClimateAction, HvacClimateKeeperAction, HvacSeatCoolerActions,
     HvacSeatHeaterActions, HvacSetPreconditioningMaxAction, HvacSteeringWheelHeaterAction,
-    MediaNextTrack, MediaPlayAction, MediaPreviousTrack, MediaUpdateVolume, SetCabinOverheatProtectionAction,
+    MediaNextTrack, MediaPlayAction, MediaPreviousTrack, MediaUpdateVolume, PreconditioningTimes,
+    ScheduledChargingAction, ScheduledDepartureAction, SetCabinOverheatProtectionAction,
     VehicleAction, VehicleControlFlashLightsAction, VehicleControlHonkHornAction,
     VehicleControlWindowAction, Void, action, auto_seat_climate_action,
     hvac_climate_keeper_action, hvac_seat_cooler_actions, hvac_seat_heater_actions, vehicle_action,
@@ -197,6 +198,32 @@ pub fn trunk_open() -> ActionPayload {
     closure(false)
 }
 
+fn schedule_minutes(raw: &str) -> Result<i32> {
+    let minutes: i32 = raw.parse().map_err(|_| anyhow::anyhow!("schedule time must be minutes past midnight"))?;
+    if !(0..24 * 60).contains(&minutes) {
+        bail!("schedule time must be between 00:00 and 23:59");
+    }
+    Ok(minutes)
+}
+
+pub fn scheduled_charge(on: bool, minutes: i32) -> ActionPayload {
+    infotainment(vehicle_action::VehicleActionMsg::ScheduledChargingAction(ScheduledChargingAction {
+        enabled: on,
+        charging_time: minutes,
+    }))
+}
+
+pub fn scheduled_departure(on: bool, minutes: i32) -> ActionPayload {
+    infotainment(vehicle_action::VehicleActionMsg::ScheduledDepartureAction(ScheduledDepartureAction {
+        enabled: on,
+        departure_time: minutes,
+        preconditioning_times: on.then_some(PreconditioningTimes {
+            times: Some(crate::proto::car_server::preconditioning_times::Times::AllWeek(Void {})),
+        }),
+        ..Default::default()
+    }))
+}
+
 /// Wire verbs. `remote-start` and lock are refused by the caller before this.
 pub fn parse_more(verb: &str) -> Result<Option<ActionPayload>> {
     if let Some(rest) = verb.strip_prefix("seat-heat:") {
@@ -212,6 +239,24 @@ pub fn parse_more(verb: &str) -> Result<Option<ActionPayload>> {
     }
     if let Some(mode) = verb.strip_prefix("cabin-overheat:") {
         return Ok(Some(cabin_overheat(mode)?));
+    }
+    if let Some(rest) = verb.strip_prefix("scheduled-charge:") {
+        let (mode, minutes) = rest.split_once(':').unwrap_or((rest, "0"));
+        let on = match mode {
+            "on" => true,
+            "off" => false,
+            _ => bail!("scheduled charge is on or off"),
+        };
+        return Ok(Some(scheduled_charge(on, if on { schedule_minutes(minutes)? } else { 0 })));
+    }
+    if let Some(rest) = verb.strip_prefix("scheduled-departure:") {
+        let (mode, minutes) = rest.split_once(':').unwrap_or((rest, "0"));
+        let on = match mode {
+            "on" => true,
+            "off" => false,
+            _ => bail!("scheduled departure is on or off"),
+        };
+        return Ok(Some(scheduled_departure(on, if on { schedule_minutes(minutes)? } else { 0 })));
     }
     if let Some(rest) = verb.strip_prefix("auto-seat:") {
         let (seat, on) = rest.split_once(':').ok_or_else(|| anyhow::anyhow!("auto seat needs a seat and on or off"))?;

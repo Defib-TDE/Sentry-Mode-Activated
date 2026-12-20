@@ -2,7 +2,7 @@ import { useState } from "react"
 import { ChevronLeftIcon, DeleteIcon, MovieIcon, ProgressActivityIcon, VideocamIcon } from "@/components/icons"
 import type { ClipEntry, ClipGroup } from "@/lib/api"
 import { eventCamera } from "@/lib/clipEvent"
-import { formatClipClock, formatClipListLabel, parseEventTime } from "@/lib/clipTime"
+import { formatClipClock, formatClipListLabel, parseClipStamp, parseEventTime } from "@/lib/clipTime"
 import { cn } from "@/lib/utils"
 import { CAMERA_LABELS, CATEGORIES, formatEventReason } from "./clipEvents"
 
@@ -25,6 +25,10 @@ interface ClipsPanelProps {
   selected: ClipEntry | null
   onSelect: (clip: ClipEntry) => void
   onDelete: (clip: ClipEntry) => void
+  driveFrom?: string
+  driveTo?: string
+  driveMin?: number
+  onDriveFilter?: (next: { from: string; to: string; min: number }) => void
 }
 
 // The clip browser: a panel that floats over the cameras and folds away to a
@@ -32,6 +36,7 @@ interface ClipsPanelProps {
 // of the screen whether or not it is in use.
 export default function ClipsPanel({
   open, onOpenChange, groups, category, onCategory, loading, loadingMore, onLoadMore, selected, onSelect, onDelete,
+  driveFrom = "", driveTo = "", driveMin = 0, onDriveFilter,
 }: ClipsPanelProps) {
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
   const group = groups.find((g) => g.name === category)
@@ -92,6 +97,25 @@ export default function ClipsPanel({
         ))}
       </div>
 
+      {category === "Drives" && onDriveFilter && (
+        <div className="grid grid-cols-2 gap-1.5 px-2 pb-1.5">
+          <label className="text-[10px] text-slate-500">From
+            <input aria-label="Drives from date" type="date" value={driveFrom} onChange={(event) => onDriveFilter({ from: event.target.value, to: driveTo, min: driveMin })} className="mt-0.5 min-h-11 w-full rounded-md bg-white/5 px-2 text-xs text-slate-100" />
+          </label>
+          <label className="text-[10px] text-slate-500">To
+            <input aria-label="Drives to date" type="date" value={driveTo} onChange={(event) => onDriveFilter({ from: driveFrom, to: event.target.value, min: driveMin })} className="mt-0.5 min-h-11 w-full rounded-md bg-white/5 px-2 text-xs text-slate-100" />
+          </label>
+          <label className="col-span-2 text-[10px] text-slate-500">Minimum length
+            <select aria-label="Minimum drive length" value={driveMin} onChange={(event) => onDriveFilter({ from: driveFrom, to: driveTo, min: Number(event.target.value) })} className="mt-0.5 min-h-11 w-full rounded-md bg-white/5 px-2 text-xs text-slate-100">
+              <option value={0}>Any length</option>
+              <option value={5}>5 minutes or more</option>
+              <option value={15}>15 minutes or more</option>
+              <option value={30}>30 minutes or more</option>
+            </select>
+          </label>
+        </div>
+      )}
+
       {selected && event?.reason && <EventSummary event={event} context={selected.context} />}
 
       <div className="min-h-0 flex-1 overflow-y-auto border-t border-white/5 p-1.5">
@@ -113,7 +137,12 @@ export default function ClipsPanel({
                     isSelected ? "bg-blue-500/15 text-blue-400" : "text-slate-300 hover:bg-white/5 hover:text-slate-100",
                   )}
                 >
-                  <div className="text-xs font-medium">{formatClipListLabel(clip.date)}</div>
+                  <div className="flex items-start gap-2">
+                    {category === "Drives" && clip.thumb && (
+                      <video aria-hidden="true" muted playsInline preload="metadata" src={`${clip.path}/${clip.thumb}#t=0.1`} className="h-10 w-14 shrink-0 rounded bg-black object-cover" />
+                    )}
+                    <div className="min-w-0">
+                  <div className="text-xs font-medium">{formatClipListLabel(clip.date)}{clip.end && parseClipStamp(clip.end) != null ? ` – ${formatClipClock(parseClipStamp(clip.end)!)}` : ""}</div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                     <span className="text-[10px] text-slate-500">
                       {clip.minutes != null && clip.minutes > 0
@@ -134,6 +163,9 @@ export default function ClipsPanel({
                         Saved {clip.saved}
                       </span>
                     )}
+                    {clip.distanceMi != null && clip.distanceMi > 0 && (
+                      <span className="text-[10px] text-slate-400">{clip.distanceMi.toFixed(1)} mi</span>
+                    )}
                     {reason && (
                       <span className={cn(
                         "rounded px-1 py-0.5 text-[9px] font-medium",
@@ -144,7 +176,12 @@ export default function ClipsPanel({
                     )}
                   </div>
                   {clip.event?.city && <div className="mt-0.5 truncate text-[10px] text-slate-500">{clip.event.city}</div>}
+                    </div>
+                  </div>
                 </button>
+                {category === "Drives" && clip.tripId != null && (
+                  <a href={`/drives/${clip.tripId}`} className="px-2.5 text-[10px] text-blue-300">Open trip</a>
+                )}
                 {/* Recent clips are rotated by the car and grouped by day here;
                     there is no folder of their own to delete. */}
                 {category !== "RecentClips" && (

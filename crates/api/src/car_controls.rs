@@ -64,6 +64,18 @@ pub fn parse_command(cmd: &CarCommand) -> Result<Verb, String> {
         "media_volume_down" => wire("media-volume-down".into(), false),
         "charge_start" => wire("charge-start".into(), false),
         "charge_stop" => wire("charge-stop".into(), false),
+        "scheduled_charge" | "scheduled_departure" => {
+            if !cmd.confirm {
+                return Err("Confirm this command before it is sent.".into());
+            }
+            let on = cmd.value.unwrap_or(0.0) > 0.0;
+            let minutes = cmd.target.as_deref().unwrap_or("0");
+            if on && (minutes.is_empty() || !minutes.chars().all(|c| c.is_ascii_digit())) {
+                return Err("Schedule time must be minutes past midnight.".into());
+            }
+            let prefix = if cmd.command == "scheduled_charge" { "scheduled-charge" } else { "scheduled-departure" };
+            return Ok(wire(format!("{prefix}:{}:{}", if on { "on" } else { "off" }, if on { minutes } else { "0" }), false));
+        }
         "seat_heat" | "seat_cool" | "climate_keeper" | "cabin_overheat" | "auto_seat" | "set_charge_limit" | "set_charging_amps" => {
             return seat_or_mode(cmd);
         }

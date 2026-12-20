@@ -1348,6 +1348,8 @@ async fn tick(
                                 }
                                 note_closures(&c);
                                 automations::note_event_context(&c);
+                                let parked = last_shift_state.as_ref().is_some_and(|shift| matches!(shift.value, sample::ShiftState::Park));
+                                automations::apply_cabin_warm(session, parked, *last_lat, *last_lon).await;
                                 state_ok = true;
                             }
                             Err(e) => { note_sample_error(&e); warn!("parked-awake closures refresh failed: {e:#}"); }
@@ -1775,6 +1777,7 @@ async fn tick(
                     automations::note_event_context(&c);
                     let parked = last_shift_state.as_ref().is_some_and(|shift| matches!(shift.value, sample::ShiftState::Park));
                     automations::apply_sentry(session, parked, c.sentry_mode.map(|mode| mode.is_on()), *last_lat, *last_lon).await;
+                    automations::apply_cabin_warm(session, parked, *last_lat, *last_lon).await;
                     true
                 }
                 Err(e) => {
@@ -2172,6 +2175,9 @@ fn charge_follow_matched(follow: &sentryusb_shell::command_followup::FollowUp, r
         Expect::ChargeStopped => read.charging_state.map(|state| state.is_active_charging()) == Some(false),
         Expect::Limit(_) => follow.matches_number(read.detail.charge_limit_soc),
         Expect::Amps(_) => follow.matches_number(read.detail.charging_amps_set),
+        // The charge read succeeded. Schedule fields are not in this sample,
+        // so a completed read ends the bounded check.
+        Expect::Refresh => true,
         _ => false,
     }
 }
@@ -2255,6 +2261,11 @@ fn persist(conn: &Connection, sample: Sample) {
     } else {
         key_pause::clear(std::path::Path::new(key_pause::PATH));
         debug!("inserted telemetry sample (ts={ts}, source={source})");
+        if automations::trip_gap_fill() {
+            if let Err(e) = db::fill_short_gap(conn, ts) {
+                debug!("trip log gap fill skipped: {e}");
+            }
+        }
     }
 }
 

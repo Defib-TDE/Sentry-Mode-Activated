@@ -33,6 +33,69 @@ pub fn smart_keep_awake() -> bool {
     flag_on("BLE_KEEP_AWAKE_SMART")
 }
 
+pub fn trip_gap_fill() -> bool {
+    flag_on("BLE_TRIP_LOG_GAP_FILL")
+}
+
+const WARM_STATE: &str = "/mutable/sentryusb-cabin-warm.txt";
+
+fn warm_minutes() -> i64 {
+    config_value("CABIN_WARM_MINUTES")
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(20)
+        .clamp(5, 45)
+}
+
+/// Climate on at the scheduled time while parked at home, then climate off.
+/// Never remote start, lock, or unlock.
+pub async fn apply_cabin_warm(
+    session: &sentryusb_tesla_ble::manager::PersistentSession,
+    parked: bool,
+    lat: Option<f64>,
+    lon: Option<f64>,
+) {
+    let now = unix_now();
+    if let Ok(text) = fs::read_to_string(WARM_STATE) {
+        if let Ok(started) = text.trim().parse::<i64>() {
+            if now < started + warm_minutes() * 60 {
+                return;
+            }
+            let action = sentryusb_tesla_ble::actions::set_climate(false);
+            match session.send_action(action).await {
+                Ok(_) => info!("scheduled cabin warm turned climate off"),
+                Err(error) => warn!("scheduled cabin warm could not turn climate off: {error:#}"),
+            }
+            let _ = fs::remove_file(WARM_STATE);
+            return;
+        }
+    }
+    if !flag_on("SCHEDULED_CABIN_WARM") || !parked {
+        return;
+    }
+    if at_home(lat, lon) != Some(true) {
+        return;
+    }
+    let Some(start_at) = config_value("CABIN_WARM_AT").as_deref().and_then(parse_hhmm) else { return };
+    let Some(now_min) = minutes_now() else { return };
+    let end_at = start_at + warm_minutes() as u32;
+    let in_window = if end_at <= 24 * 60 {
+        now_min >= start_at && now_min < end_at
+    } else {
+        now_min >= start_at || now_min < end_at - 24 * 60
+    };
+    if !in_window {
+        return;
+    }
+    let action = sentryusb_tesla_ble::actions::set_climate(true);
+    match session.send_action(action).await {
+        Ok(_) => {
+            let _ = fs::write(WARM_STATE, now.to_string());
+            info!("scheduled cabin warm turned climate on");
+        }
+        Err(error) => warn!("scheduled cabin warm could not turn climate on: {error:#}"),
+    }
+}
+
 /// Record lock and door state beside later Sentry clips. No coordinates.
 pub fn note_event_context(read: &ClosuresResult) {
     if !flag_on("SENTRY_EVENT_CONTEXT") {

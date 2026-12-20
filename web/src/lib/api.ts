@@ -154,6 +154,12 @@ export interface ClipEntry {
   minutes?: number
   sentry?: number
   saved?: number
+  /** Drive end stamp, when this row is a drive. */
+  end?: string
+  distanceMi?: number | null
+  markers?: { kind: string; stamp: string; offset_sec: number }[]
+  thumb?: string
+  tripId?: number
 }
 
 export interface StorageBreakdown {

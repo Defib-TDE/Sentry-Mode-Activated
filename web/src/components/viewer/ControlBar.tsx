@@ -95,6 +95,7 @@ interface SeekBarProps {
   durations: number[]
   eventGlobal: number | null
   eventTitle: string
+  markers?: { at: number; kind: string }[]
   onSeek: (seconds: number) => void
   /** True while the cameras are still getting to where they were last sent. */
   isBusy: () => boolean
@@ -108,7 +109,7 @@ interface SeekBarProps {
 //
 // The thumb follows the pointer at once, but the cameras are only sent to
 // one place at a time (see seekQueue).
-function SeekBar({ clock, before, total, durations, eventGlobal, eventTitle, onSeek, isBusy, scrub, onScrub, className }: SeekBarProps) {
+function SeekBar({ clock, before, total, durations, eventGlobal, eventTitle, markers = [], onSeek, isBusy, scrub, onScrub, className }: SeekBarProps) {
   const quarter = useClockValue(clock, (t) => Math.round(t * 4))
   const dragging = useRef(false)
   const [queue] = useState(() => createSeekQueue(SCRUB_PATIENCE_MS))
@@ -176,6 +177,14 @@ function SeekBar({ clock, before, total, durations, eventGlobal, eventTitle, onS
         {ticks.map((tick, i) => (
           <div key={i} className="absolute top-0 h-full w-px bg-black/50" style={{ left: `${tick}%` }} />
         ))}
+        {markers.map((marker, index) => total > 0 && (
+          <div
+            key={`${marker.kind}-${index}`}
+            className={`absolute -top-1 h-[calc(100%+8px)] w-0.5 -translate-x-1/2 rounded-full ${marker.kind === "sentry" ? "bg-red-400" : marker.kind === "honk" ? "bg-sky-300" : "bg-amber-300"}`}
+            style={{ left: `${Math.min(100, (marker.at / total) * 100)}%` }}
+            title={marker.kind === "honk" ? "Honk" : marker.kind === "sentry" ? "Sentry alert" : "Saved clip"}
+          />
+        ))}
         {/* The moment the event happened */}
         {eventGlobal !== null && total > 0 && (
           <div
@@ -204,6 +213,9 @@ interface ControlBarProps {
   eventGlobal: number | null
   eventTitle: string
   onJumpToEvent: () => void
+  markers?: { at: number; kind: string }[]
+  onPrevDrive?: () => void
+  onNextDrive?: () => void
   onDownload?: () => void
   onDownloadHour?: () => void
   fullscreen: boolean
@@ -213,7 +225,7 @@ interface ControlBarProps {
 // One slim row of controls, like Sentry Studio's. On a narrow player the
 // timeline and the clip time take a line each above the buttons.
 export default function ControlBar({
-  player, stamp, stamps, cameraCount, eventGlobal, eventTitle, onJumpToEvent, onDownload, onDownloadHour, fullscreen, onFullscreen,
+  player, stamp, stamps, cameraCount, eventGlobal, eventTitle, onJumpToEvent, onDownload, onDownloadHour, fullscreen, onFullscreen, markers, onPrevDrive, onNextDrive,
 }: ControlBarProps) {
   const { clock, before, total, durations, playing, speed } = player
   const allCameras = player.active.size >= cameraCount
@@ -229,6 +241,7 @@ export default function ControlBar({
       durations={durations}
       eventGlobal={eventGlobal}
       eventTitle={eventTitle}
+      markers={markers}
       onSeek={player.seekToGlobal}
       isBusy={player.busy}
       scrub={scrub}
@@ -265,6 +278,12 @@ export default function ControlBar({
       <ClipClock clock={clock} stamp={stamp} scrub={scrubMoment} className="mb-1 @3xl:hidden" />
 
       <div className="flex items-center gap-1 @sm:gap-1.5">
+        {onPrevDrive && (
+          <button type="button" onClick={onPrevDrive} className="min-h-11 rounded-full px-2 text-xs text-slate-200" aria-label="Previous drive">Previous drive</button>
+        )}
+        {onNextDrive && (
+          <button type="button" onClick={onNextDrive} className="min-h-11 rounded-full px-2 text-xs text-slate-200" aria-label="Next drive">Next drive</button>
+        )}
         <button
           onClick={() => player.skip(-5)}
           className={iconButton}

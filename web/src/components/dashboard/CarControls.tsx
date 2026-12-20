@@ -11,7 +11,7 @@ import { QUICK_CATALOG, QUICK_DEFAULT, QUICK_PREFERENCE, controlById, knownQuick
 import type { ClimateLive } from "@/lib/climateLive"
 
 type Command = "climate_on" | "climate_off" | "set_temp" | "sentry_on" | "sentry_off" | "charge_port_open" | "charge_port_close"
-type Sheet = "climate" | "sentry" | "port" | "windows" | "frunk" | "trunk" | "flash" | "honk" | "charging" | "media" | "wake" | null
+type Sheet = "climate" | "sentry" | "port" | "windows" | "frunk" | "trunk" | "flash" | "honk" | "charging" | "media" | "wake" | "schedule" | null
 
 const C_MIN = 15
 const C_MAX = 28
@@ -400,11 +400,46 @@ export function CarControls({
                 {note && <p className="mt-3 text-sm text-slate-300">{note}</p>}
               </div>
             )}
+            {sheet === "schedule" && (
+              <ScheduleSheet phase={phase} note={note} onSend={(command, on, minutes) => void sendNamed(command, on ? 1 : 0, minutes, () => beginWatch("schedule", on))} />
+            )}
           </div>
         </div>,
         document.body,
       )}
     </section>
+  )
+}
+
+function minutesOf(value: string): string {
+  const [hour, minute] = value.split(":")
+  return String(Number(hour) * 60 + Number(minute))
+}
+
+function ScheduleSheet({ phase, note, onSend }: { phase: string; note: string | null; onSend: (command: string, on: boolean, minutes: string) => void }) {
+  const [chargeAt, setChargeAt] = useState("22:00")
+  const [departAt, setDepartAt] = useState("07:30")
+  const busy = phase === "sending"
+  return (
+    <div>
+      <h3 id="car-confirm-title" className="text-xl font-semibold text-slate-50">Schedules</h3>
+      <p className="mt-1 text-sm text-slate-400">Scheduled charging and a departure time that preconditions the cabin. This does not start, lock, or unlock the car.</p>
+      <label className="mt-4 block text-sm text-slate-300">Charge starts
+        <input aria-label="Scheduled charge time" type="time" value={chargeAt} onChange={(event) => setChargeAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-xl bg-white/10 px-3 text-slate-100" />
+      </label>
+      <div className="mt-2 flex gap-2">
+        <button type="button" disabled={busy} className="min-h-11 flex-1 rounded-full text-sm font-semibold text-white disabled:opacity-40" style={{ background: "var(--color-accent)" }} onClick={() => onSend("scheduled_charge", true, minutesOf(chargeAt))}>Turn charge schedule on</button>
+        <button type="button" disabled={busy} className="min-h-11 flex-1 rounded-full bg-white/10 text-sm text-slate-100 disabled:opacity-40" onClick={() => onSend("scheduled_charge", false, "0")}>Off</button>
+      </div>
+      <label className="mt-4 block text-sm text-slate-300">Depart at
+        <input aria-label="Scheduled departure time" type="time" value={departAt} onChange={(event) => setDepartAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-xl bg-white/10 px-3 text-slate-100" />
+      </label>
+      <div className="mt-2 flex gap-2">
+        <button type="button" disabled={busy} className="min-h-11 flex-1 rounded-full text-sm font-semibold text-white disabled:opacity-40" style={{ background: "var(--color-accent)" }} onClick={() => onSend("scheduled_departure", true, minutesOf(departAt))}>Turn departure on</button>
+        <button type="button" disabled={busy} className="min-h-11 flex-1 rounded-full bg-white/10 text-sm text-slate-100 disabled:opacity-40" onClick={() => onSend("scheduled_departure", false, "0")}>Off</button>
+      </div>
+      {note && <p className="mt-3 text-sm text-slate-300">{note}</p>}
+    </div>
   )
 }
 
@@ -490,6 +525,7 @@ function iconFor(id: string) {
       {id === "media" && <path {...common} d="M8 6v12l10-6L8 6Z" />}
       {id === "wake" && <><circle {...common} cx="12" cy="12" r="4" /><path {...common} d="M12 3v2M12 19v2M3 12h2M19 12h2" /></>}
       {id === "climate" && <><path {...common} d="M12 3v8" /><path {...common} d="M8 8a4 4 0 1 0 4 7 4 4 0 1 0 4-7" /></>}
+      {id === "schedule" && <><circle {...common} cx="12" cy="12" r="8" /><path {...common} d="M12 8v4l3 2" /></>}
     </svg>
   )
 }

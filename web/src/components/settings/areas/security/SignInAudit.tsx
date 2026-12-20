@@ -13,8 +13,16 @@ interface EventRow {
 
 interface SessionRow {
   session: string
+  device?: string
+  created?: number
+  last_seen?: number
   expires: number
   current: boolean
+}
+
+function when(ts?: number): string {
+  if (!ts) return "Unknown"
+  return new Date(ts * 1000).toLocaleString()
 }
 
 const LABEL: Record<string, string> = {
@@ -32,6 +40,7 @@ export function SignInAudit() {
   const [events, setEvents] = useState<EventRow[]>([])
   const [sessions, setSessions] = useState<SessionRow[]>([])
   const [filter, setFilter] = useState<"all" | "ok" | "failed">("all")
+  const [device, setDevice] = useState("all")
   const [alert, setAlert] = useState<string | null>(null)
 
   async function load() {
@@ -44,7 +53,8 @@ export function SignInAudit() {
 
   useEffect(() => { void load() }, [])
 
-  const shown = events.filter((event) => filter === "all" || (filter === "ok" ? event.kind === "login_ok" : event.kind !== "login_ok")).slice().reverse()
+  const devices = [...new Set(events.map((event) => event.device).filter(Boolean))]
+  const shown = events.filter((event) => (filter === "all" || (filter === "ok" ? event.kind === "login_ok" : event.kind !== "login_ok")) && (device === "all" || event.device === device)).slice().reverse()
 
   return (
     <>
@@ -53,8 +63,11 @@ export function SignInAudit() {
         <div className="space-y-2 px-4 py-3">
           {sessions.length === 0 && <p className="text-sm text-slate-400">No other sessions are listed.</p>}
           {sessions.map((session) => (
-            <div key={session.session} className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-white/10 px-3">
-              <span className="text-sm text-slate-100">{session.current ? "This browser" : "Signed-in browser"} · {session.session}</span>
+            <div key={session.session} className="flex min-h-11 flex-col gap-1 rounded-xl border border-white/10 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-sm text-slate-100">{session.device || "Unknown device"}{session.current ? " · This browser" : ""}</p>
+                <p className="text-xs text-slate-500">Signed in {when(session.created)} · Last seen {when(session.last_seen)} · Expires {when(session.expires)}</p>
+              </div>
               {!session.current && (
                 <button type="button" className="min-h-11 text-sm text-slate-200" onClick={() => void fetch("/api/auth/sessions/revoke", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session: session.session }) }).then(() => load())}>Sign out</button>
               )}
@@ -73,6 +86,12 @@ export function SignInAudit() {
               <button key={id} type="button" aria-pressed={filter === id} className="min-h-11 rounded-full bg-white/10 px-3 text-sm text-slate-100" onClick={() => setFilter(id)}>{id === "all" ? "All" : id === "ok" ? "Signed in" : "Failed"}</button>
             ))}
           </div>
+          <label className="block text-xs text-slate-400">Device
+            <select aria-label="Filter sign-ins by device" className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-transparent px-3 text-sm text-slate-100" value={device} onChange={(event) => setDevice(event.target.value)}>
+              <option value="all">All devices</option>
+              {devices.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </label>
           {shown.length === 0 && <p className="text-sm text-slate-400">No sign-ins recorded yet.</p>}
           <ul className="space-y-2">
             {shown.slice(0, 40).map((event) => (

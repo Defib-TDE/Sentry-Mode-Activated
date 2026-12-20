@@ -142,6 +142,81 @@ pub fn insert(conn: &Connection, s: &Sample) -> Result<()> {
 }
 
 
+/// Fill a short hole between the previous sample and this one.
+/// Only battery, odometer, and charging fields are copied forward.
+/// Place names and coordinates are left empty.
+pub fn fill_short_gap(conn: &Connection, current_ts: i64) -> Result<usize> {
+    let previous = conn.query_row(
+        "SELECT ts, battery_pct, odometer_mi, charging_state, charge_energy_added_kwh
+         FROM telemetry_samples WHERE ts < ?1 ORDER BY ts DESC LIMIT 1",
+        params![current_ts],
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<f64>>(1)?,
+                row.get::<_, Option<f64>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<f64>>(4)?,
+            ))
+        },
+    );
+    let Ok((prev_ts, prev_battery, prev_odo, prev_charge, prev_energy)) = previous else {
+        return Ok(0);
+    };
+    let gap = current_ts - prev_ts;
+    if !(90..=540).contains(&gap) {
+        return Ok(0);
+    }
+    let current = conn.query_row(
+        "SELECT battery_pct, odometer_mi, charging_state, charge_energy_added_kwh FROM telemetry_samples WHERE ts = ?1",
+        params![current_ts],
+        |row| {
+            Ok((
+                row.get::<_, Option<f64>>(0)?,
+                row.get::<_, Option<f64>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<f64>>(3)?,
+            ))
+        },
+    )?;
+    let charging = matches!(prev_charge.as_deref(), Some("charging" | "starting" | "Charging" | "Starting"))
+        && matches!(current.2.as_deref(), Some("charging" | "starting" | "Charging" | "Starting"));
+    let moved = match (prev_odo, current.1) {
+        (Some(before), Some(after)) => after > before + 0.004,
+        _ => false,
+    };
+    if !charging && !moved {
+        return Ok(0);
+    }
+    let mut filled = 0;
+    let mut ts = prev_ts + 60;
+    while ts < current_ts {
+        let span = gap as f64;
+        let along = (ts - prev_ts) as f64 / span;
+        let battery = blend(prev_battery, current.0, along);
+        let odometer = blend(prev_odo, current.1, along);
+        let energy = blend(prev_energy, current.3, along);
+        let state = if charging { prev_charge.clone() } else { None };
+        let inserted = conn.execute(
+            "INSERT OR IGNORE INTO telemetry_samples (ts, battery_pct, odometer_mi, charging_state, charge_energy_added_kwh, source)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'gap-fill')",
+            params![ts, battery, odometer, state, energy],
+        )?;
+        filled += inserted;
+        ts += 60;
+    }
+    Ok(filled)
+}
+
+fn blend(start: Option<f64>, end: Option<f64>, along: f64) -> Option<f64> {
+    match (start, end) {
+        (Some(a), Some(b)) => Some(a + (b - a) * along),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,6 +226,34 @@ mod tests {
         conn.execute_batch("PRAGMA journal_mode=MEMORY;").unwrap();
         sentryusb_drives::schema::migrate(&conn).unwrap();
         conn
+    }
+
+    #[test]
+    fn a_short_charging_gap_is_filled_without_a_place_name() {
+        let conn = fresh_memory_db();
+        insert(&conn, &Sample {
+            ts: 1_700_000_000,
+            battery_pct: Some(40.0),
+            charging_state: Some("charging".into()),
+            source: "state".into(),
+            ..Sample::default()
+        }).unwrap();
+        insert(&conn, &Sample {
+            ts: 1_700_000_180,
+            battery_pct: Some(43.0),
+            charging_state: Some("charging".into()),
+            location_name: Some("place".into()),
+            source: "state".into(),
+            ..Sample::default()
+        }).unwrap();
+        assert_eq!(fill_short_gap(&conn, 1_700_000_180).unwrap(), 2);
+        let name: Option<String> = conn.query_row(
+            "SELECT location_name FROM telemetry_samples WHERE ts = 1_700_000_060",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(name, None);
+        assert_eq!(fill_short_gap(&conn, 1_700_000_180).unwrap(), 0);
     }
 
     #[test]

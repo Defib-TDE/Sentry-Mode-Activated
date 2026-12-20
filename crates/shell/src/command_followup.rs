@@ -131,7 +131,7 @@ pub fn plan(command: &str, temp_c: Option<f64>, value: Option<f64>, target: Opti
         "climate_keeper" => (Category::Climate, Expect::Keeper(mode_token(target)?)),
         "cabin_overheat" => (Category::Climate, Expect::Overheat(mode_token(target)?)),
         "auto_seat" => (Category::Climate, Expect::AutoSeat { seat: seat_id(target)?, on: level_of(value) > 0 }),
-        "media_volume_up" | "media_volume_down" => (Category::Climate, Expect::Refresh),
+        "media_volume_up" | "media_volume_down" | "scheduled_charge" | "scheduled_departure" => (Category::Charge, Expect::Refresh),
         _ => return None,
     };
     Some(FollowUp { category, expect, started_unix: now, reads_done: 0 })
