@@ -346,7 +346,7 @@ export default function Viewer() {
               href="https://github.com/ChadR23/Sentry-Six"
               target="_blank"
               rel="noopener noreferrer"
-              className="mt-4 inline-flex items-center gap-1 text-[11px] font-medium text-blue-400 transition-colors hover:text-blue-300"
+              className="mt-4 inline-flex min-h-11 items-center gap-1 text-[11px] font-medium text-blue-400 transition-colors hover:text-blue-300"
             >
               For exporting and sharing clips, try Sentry Studio <OpenInNewIcon className="h-2.5 w-2.5" />
             </a>

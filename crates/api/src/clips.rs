@@ -656,21 +656,37 @@ pub async fn get_clips(
 pub async fn get_clip_telemetry(
     State(_state): State<AppState>,
     Query(params): Query<std::collections::HashMap<String, String>>,
-) -> (StatusCode, Json<serde_json::Value>) {
-    // Video parsing is blocking and CPU-intensive.
-    tokio::task::spawn_blocking(move || clip_telemetry_blocking(params))
+) -> Response {
+    // One parse at a time, so telemetry does not pile up behind itself.
+    static TELEMETRY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = TELEMETRY_LOCK.lock().await;
+    let started = std::time::Instant::now();
+    let (status, Json(body), cache) = tokio::task::spawn_blocking(move || clip_telemetry_blocking(params))
         .await
         .unwrap_or_else(|_| {
-            crate::json_error(StatusCode::INTERNAL_SERVER_ERROR, "telemetry task failed")
-        })
+            let (status, json) = crate::json_error(StatusCode::INTERNAL_SERVER_ERROR, "telemetry task failed");
+            (status, json, "miss")
+        });
+    let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+    (
+        status,
+        [
+            (header::HeaderName::from_static("x-sentryusb-telemetry-cache"), cache.to_string()),
+            (header::HeaderName::from_static("server-timing"), format!("telemetry;dur={elapsed:.1}")),
+        ],
+        Json(body),
+    ).into_response()
 }
 
 fn clip_telemetry_blocking(
     params: std::collections::HashMap<String, String>,
-) -> (StatusCode, Json<serde_json::Value>) {
+) -> (StatusCode, Json<serde_json::Value>, &'static str) {
     let file = match params.get("file") {
         Some(f) => f,
-        None => return crate::json_error(StatusCode::BAD_REQUEST, "missing file parameter"),
+        None => {
+            let (status, body) = crate::json_error(StatusCode::BAD_REQUEST, "missing file parameter");
+            return (status, body, "miss");
+        }
     };
     let clip_path = params.get("path").map(|s| s.as_str()).unwrap_or("");
     let clip_rel = clip_path.trim_start_matches('/').trim_start_matches("TeslaCam/");
@@ -689,10 +705,11 @@ fn clip_telemetry_blocking(
                 std::path::Component::Normal(c) => p.push(c),
                 std::path::Component::RootDir => p = std::path::PathBuf::from("/"),
                 std::path::Component::ParentDir => {
-                    return crate::json_error(
+                    let (status, body) = crate::json_error(
                         StatusCode::FORBIDDEN,
                         "path must be under TeslaCam",
                     );
+                    return (status, body, "miss");
                 }
                 _ => {}
             }
@@ -701,23 +718,23 @@ fn clip_telemetry_blocking(
     };
     let cleaned_str = cleaned.to_string_lossy();
     if !cleaned_str.starts_with(TESLACAM_DIR) {
-        return crate::json_error(StatusCode::FORBIDDEN, "path must be under TeslaCam");
+        let (status, body) = crate::json_error(StatusCode::FORBIDDEN, "path must be under TeslaCam");
+        return (status, body, "miss");
     }
 
     let readable = std::fs::canonicalize(cleaned_str.as_ref()).unwrap_or_else(|_| std::path::PathBuf::from(cleaned_str.as_ref()));
     let readable_str = readable.to_string_lossy().into_owned();
     if let Some(cached) = read_telemetry_cache(&readable) {
-        return (StatusCode::OK, Json(cached));
+        return (StatusCode::OK, Json(cached), "hit");
     }
 
     // Deduplication would destroy the frame-to-time overlay mapping.
     let scan = match sentryusb_drives::extract::scan_sei_frames(&readable_str) {
         Ok(scan) => scan,
         Err(_) => {
-            return (
-                StatusCode::OK,
-                Json(serde_json::json!({ "frames": [], "duration_sec": 0, "has_gps": false, "has_autopilot": false })),
-            );
+            let body = serde_json::json!({ "frames": [], "duration_sec": 0, "has_gps": false, "has_autopilot": false });
+            write_telemetry_cache(&readable, &body);
+            return (StatusCode::OK, Json(body), "miss");
         }
     };
     let (points, gear_states, ap_states, speeds, accel_positions, flag_bytes, accel_x, accel_y) =
@@ -773,21 +790,22 @@ fn clip_telemetry_blocking(
         "has_autopilot": has_autopilot,
     });
     write_telemetry_cache(&readable, &body);
-    (StatusCode::OK, Json(body))
+    (StatusCode::OK, Json(body), "miss")
 }
 
 const TELEMETRY_CACHE_CAP: u64 = 32 * 1024 * 1024;
 
 fn telemetry_cache_file(source: &std::path::Path) -> Option<std::path::PathBuf> {
-    let meta = std::fs::metadata(source).ok()?;
-    let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let meta = std::fs::metadata(source).ok();
+    let modified = meta.as_ref().and_then(|meta| meta.modified().ok()).and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map(|age| age.as_secs()).unwrap_or(0);
+    let len = meta.as_ref().map(|meta| meta.len()).unwrap_or(0);
     let mut hash: u64 = 0xcbf29ce484222325;
     for byte in source.to_string_lossy().as_bytes() {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x100000001b3);
     }
     let dir = std::path::PathBuf::from(sentryusb_config::mutable_dir()).join("sentryusb-telemetry-cache");
-    Some(dir.join(format!("{hash:x}-{modified}-{}.json", meta.len())))
+    Some(dir.join(format!("{hash:x}-{modified}-{len}.json")))
 }
 
 fn read_telemetry_cache(source: &std::path::Path) -> Option<serde_json::Value> {

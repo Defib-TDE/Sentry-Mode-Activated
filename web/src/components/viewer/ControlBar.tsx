@@ -158,7 +158,7 @@ function SeekBar({ clock, before, total, durations, eventGlobal, eventTitle, mar
       aria-valuemax={Math.round(total)}
       aria-valuenow={Math.round(position)}
       aria-valuetext={`${formatElapsed(position)} of ${formatElapsed(total)}`}
-      className={cn("group flex h-6 cursor-pointer touch-none items-center outline-none", className)}
+      className={cn("group flex min-h-11 cursor-pointer touch-none items-center outline-none", className)}
       onPointerDown={(e) => {
         if (e.pointerType === "mouse" && e.button !== 0) return
         dragging.current = true

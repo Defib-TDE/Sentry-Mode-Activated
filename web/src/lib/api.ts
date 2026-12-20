@@ -354,5 +354,5 @@ export const api = {
   getSafetyAnalytics: (period: string = "month") =>
     request<SafetyAnalytics>(`/drives/safety-analytics?period=${period}`),
   getClipTelemetry: (clipPath: string, file: string, signal?: AbortSignal) =>
-    request<ClipTelemetry>(`/clips/telemetry?path=${encodeURIComponent(clipPath)}&file=${encodeURIComponent(file)}`, { signal }),
+    request<ClipTelemetry>(`/clips/telemetry?path=${encodeURIComponent(clipPath)}&file=${encodeURIComponent(file)}`, { signal, priority: "low" } as RequestInit),
 }

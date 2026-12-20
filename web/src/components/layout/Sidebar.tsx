@@ -207,7 +207,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
           onClick={logout}
           aria-label={collapsed ? "Logout" : undefined}
           className={cn(
-            "mx-2 mb-1 flex w-[calc(100%-1rem)] items-center gap-2 rounded-lg px-3 py-2 text-xs text-slate-600 transition-colors hover:bg-white/5 hover:text-slate-400",
+            "mx-2 mb-1 flex min-h-11 w-[calc(100%-1rem)] items-center gap-2 rounded-lg px-3 py-2 text-xs text-slate-600 transition-colors hover:bg-white/5 hover:text-slate-400",
             collapsed && "justify-center px-0"
           )}
         >
