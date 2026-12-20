@@ -1048,9 +1048,15 @@ pub async fn get_version() -> (StatusCode, Json<serde_json::Value>) {
 /// The patch number of a version's base (`5` or `5d`) split into its digits
 /// and whether it carries the developer-build marker.
 fn split_developer_patch(patch: &str) -> (&str, bool) {
-    match patch.strip_suffix('d') {
-        Some(digits) if !digits.is_empty() => (digits, true),
-        _ => (patch, false),
+    let Some(letter) = patch.chars().last() else { return (patch, false) };
+    if !letter.is_ascii_lowercase() || patch.len() < 2 {
+        return (patch, false);
+    }
+    let digits = &patch[..patch.len() - 1];
+    if digits.chars().all(|c| c.is_ascii_digit()) {
+        (digits, true)
+    } else {
+        (patch, false)
     }
 }
 
@@ -1087,7 +1093,7 @@ pub(crate) fn parse_semver(v: &str) -> Option<(u32, u32, u32, String)> {
         let digits = if i == 2 {
             let (digits, developer) = split_developer_patch(p);
             if developer && pre.is_empty() {
-                pre = "d".to_string();
+                pre = p.chars().last().unwrap_or('d').to_string();
             }
             digits
         } else {

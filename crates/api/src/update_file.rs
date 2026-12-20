@@ -117,6 +117,13 @@ fn reject<T>(reason: impl Into<String>) -> Result<T, Reject> {
 /// the leading `v`, as a developer build (`2026.49.5d`) or with a prerelease
 /// suffix. Strict, because the version becomes part of file names and of the
 /// startup migration's script.
+fn strip_build_letter(patch: &str) -> &str {
+    match patch.as_bytes().last() {
+        Some(letter) if letter.is_ascii_lowercase() && patch.len() > 1 && patch[..patch.len() - 1].bytes().all(|b| b.is_ascii_digit()) => &patch[..patch.len() - 1],
+        _ => patch,
+    }
+}
+
 pub fn valid_version(version: &str) -> bool {
     let rest = version.strip_prefix('v').unwrap_or(version);
     let (base, pre) = match rest.split_once('-') {
@@ -129,7 +136,7 @@ pub fn valid_version(version: &str) -> bool {
         && numbers.len() == 3
         && digits(numbers[0])
         && digits(numbers[1])
-        && digits(numbers[2].strip_suffix('d').unwrap_or(numbers[2]))
+        && digits(strip_build_letter(numbers[2]))
         && pre.is_none_or(|pre| {
             !pre.is_empty() && pre.split('.').all(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()))
         })
@@ -986,7 +993,7 @@ mod tests {
 
     #[test]
     fn versions_an_update_file_may_carry() {
-        for version in ["2026.49.5d", "v2026.49.5d", "2026.49.5", "v2026.49.5", "v3.28.0-beta.1", "0.0.1"] {
+        for version in ["2026.49.5d", "v2026.49.5d", "2026.50.28e", "2026.49.5", "v2026.49.5", "v3.28.0-beta.1", "0.0.1"] {
             assert!(valid_version(version), "{version}");
             assert!(crate::update::parse_semver(version).is_some(), "{version}");
         }

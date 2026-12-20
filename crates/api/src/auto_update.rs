@@ -448,8 +448,9 @@ fn numeric_version(value: &str) -> Option<[u64; 3]> {
 /// them (`2026.49.5d`, installed from a file).
 fn installed_version(value: &str) -> Option<([u64; 3], bool)> {
     if let Some(version) = numeric_version(value) { return Some((version, false)); }
-    let developer = crate::update::is_developer_build(value).then(|| value.trim().strip_suffix('d')).flatten()?;
-    numeric_version(developer).map(|version| (version, true))
+    if !crate::update::is_developer_build(value) { return None; }
+    let trimmed = value.trim();
+    numeric_version(&trimmed[..trimmed.len() - 1]).map(|version| (version, true))
 }
 
 fn stable_target_is_newer(installed: &str, candidate: &str, draft: bool, prerelease: bool) -> bool {

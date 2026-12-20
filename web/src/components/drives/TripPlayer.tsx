@@ -41,9 +41,10 @@ export function TripPlayer({ startTime, endTime, onClose }: { startTime: string;
         {drive === null && <p className="text-sm text-slate-300">No footage for this trip. It may be outside the archive window.</p>}
         {drive && !src && <p className="text-sm text-slate-300">No footage for this trip. The front camera file is missing.</p>}
         {src && <video className="aspect-video w-full rounded-2xl bg-black" src={src} controls autoPlay playsInline muted />}
+        {src && <p className="mt-2 text-xs text-slate-400">Front camera</p>}
         {drive && (
           <Link to={`/viewer?drive=${encodeURIComponent(drive.id)}`} className="mt-3 inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold text-white" style={{ background: "var(--color-accent)" }}>
-            Open full player
+            See all cameras
           </Link>
         )}
       </div>

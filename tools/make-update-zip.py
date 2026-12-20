@@ -51,7 +51,7 @@ ALIAS = "linux-arm64"
 SOURCE_DIRS = ("run", "setup", "server", "pi-gen-sources")
 SOURCE_REQUIRED = ("run/archiveloop", "setup/pi/apply-runtime-patches.sh")
 SOURCE_ENTRY = "source.tar.gz"
-VERSION = re.compile(r"v?\d{1,9}\.\d{1,9}\.\d{1,9}d?(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?")
+VERSION = re.compile(r"v?\d{1,9}\.\d{1,9}\.\d{1,9}[a-z]?(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?")
 MAX_NOTE = 4000
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
