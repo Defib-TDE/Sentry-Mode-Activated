@@ -991,6 +991,26 @@ mod tests {
         inspect(zip, BOARD, true).unwrap_err().0
     }
 
+    /// The 28d installer, which only strips a trailing `d`.
+    fn accepted_by_d_only_installer(version: &str) -> bool {
+        let rest = version.strip_prefix('v').unwrap_or(version);
+        let numbers: Vec<&str> = rest.split('.').collect();
+        let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        numbers.len() == 3
+            && digits(numbers[0])
+            && digits(numbers[1])
+            && digits(numbers[2].strip_suffix('d').unwrap_or(numbers[2]))
+    }
+
+    #[test]
+    fn the_29d_label_is_accepted_by_the_28d_installer_and_sorts_after_28d() {
+        assert!(accepted_by_d_only_installer("2026.50.29d"));
+        assert!(valid_version("2026.50.29d"));
+        assert!(crate::update::parse_semver("2026.50.29d").is_some());
+        assert!(crate::update::is_version_newer("2026.50.29d", "2026.50.28d"));
+        assert!(!crate::update::is_version_newer("2026.50.28d", "2026.50.29d"));
+    }
+
     #[test]
     fn versions_an_update_file_may_carry() {
         for version in ["2026.49.5d", "v2026.49.5d", "2026.50.28e", "2026.49.5", "v2026.49.5", "v3.28.0-beta.1", "0.0.1"] {
