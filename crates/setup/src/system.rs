@@ -472,7 +472,8 @@ fn sed_delete_line_matching<F: Fn(&str) -> bool>(path: &str, pred: F) -> Result<
 pub(crate) const ARCHIVE_SERVICE: &str = r#"[Unit]
 Description=SentryUSB archiveloop service
 DefaultDependencies=no
-After=mutable.mount backingfiles.mount mnt-archive.mount mnt-musicarchive.mount
+After=tmp.mount mutable.mount backingfiles.mount mnt-archive.mount mnt-musicarchive.mount
+RequiresMountsFor=/tmp
 Conflicts=shutdown.target
 Before=shutdown.target
 
@@ -1086,7 +1087,8 @@ mod archive_service_tests {
         assert!(!ARCHIVE_SERVICE.contains("network"));
         // Stopped at shutdown, before its shares are unmounted, within a bound.
         assert!(has("Conflicts=shutdown.target") && has("Before=shutdown.target"));
-        assert!(has("After=mutable.mount backingfiles.mount mnt-archive.mount mnt-musicarchive.mount"));
+        assert!(has("After=tmp.mount mutable.mount backingfiles.mount mnt-archive.mount mnt-musicarchive.mount"));
+        assert!(has("RequiresMountsFor=/tmp"));
         assert!(has("TimeoutStopSec=25"));
         // The drives come back from the car once the loop has stopped, so
         // the footage partition can be unmounted. A failure is ignored.
