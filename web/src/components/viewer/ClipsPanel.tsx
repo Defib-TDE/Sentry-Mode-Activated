@@ -57,7 +57,7 @@ export default function ClipsPanel({
     return (
       <button
         onClick={() => onOpenChange(true)}
-        className="absolute left-2 top-2 z-30 flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/60 px-2.5 py-1.5 text-xs font-medium text-slate-200 backdrop-blur-md transition-colors hover:bg-black/75"
+        className="absolute left-2 top-2 z-30 flex min-h-11 min-w-11 items-center gap-1.5 rounded-lg border border-white/10 bg-black/60 px-2.5 py-1.5 text-xs font-medium text-slate-200 backdrop-blur-md transition-colors hover:bg-black/75"
         title="Show clips"
         aria-expanded={false}
       >
@@ -77,7 +77,7 @@ export default function ClipsPanel({
         <h2 className="flex-1 text-sm font-semibold text-slate-100">Clips</h2>
         <button
           onClick={() => onOpenChange(false)}
-          className="rounded-md p-1 text-slate-400 transition-colors hover:bg-white/10 hover:text-slate-200"
+          className="flex min-h-11 min-w-11 items-center justify-center rounded-md p-1 text-slate-400 transition-colors hover:bg-white/10 hover:text-slate-200"
           title="Hide clips"
           aria-expanded={true}
           aria-label="Hide clips"

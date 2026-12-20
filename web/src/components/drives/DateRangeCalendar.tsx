@@ -81,10 +81,10 @@ export function DateRangeCalendar({ start, end, onChange }: {
 
   return <div className="min-w-0" aria-describedby={helpId}>
     <div className="mb-3 flex items-center gap-1.5">
-      <button type="button" aria-label="Previous month" onClick={() => move(shiftCalendarMonth(shown, -1))} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-300 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-emerald-400"><ChevronLeftIcon className="h-4 w-4" /></button>
+      <button type="button" aria-label="Previous month" onClick={() => move(shiftCalendarMonth(shown, -1))} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-300 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-emerald-400"><ChevronLeftIcon className="h-4 w-4" /></button>
       <div className="min-w-0 flex-1"><SelectMenu label="Calendar month" value={String(month)} options={MONTHS} fullWidth className="min-h-9 gap-1 px-3 py-1 text-xs" onChange={(value) => move(new Date(year, Number(value), 1))} /></div>
       <SelectMenu label="Calendar year" value={String(year)} options={years.map((value) => ({ value: String(value), label: String(value) }))} className="min-h-9 gap-1 px-3 py-1 text-xs" onChange={(value) => move(new Date(Number(value), month, 1))} />
-      <button type="button" aria-label="Next month" onClick={() => move(shiftCalendarMonth(shown, 1))} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-300 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-emerald-400"><ChevronRightIcon className="h-4 w-4" /></button>
+      <button type="button" aria-label="Next month" onClick={() => move(shiftCalendarMonth(shown, 1))} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-300 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-emerald-400"><ChevronRightIcon className="h-4 w-4" /></button>
     </div>
     <table role="grid" aria-label={monthLabel} aria-multiselectable="true" className="w-full table-fixed border-separate border-spacing-y-1 text-center">
       <thead><tr>{WEEKDAYS.map((day) => <th key={day} scope="col" abbr={day} className="pb-1 text-[10px] font-medium text-slate-400">{day.slice(0, 3)}</th>)}</tr></thead>

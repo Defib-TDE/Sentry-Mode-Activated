@@ -244,6 +244,10 @@ impl AuthState {
 
     /// Validate a session token and note that this browser was seen.
     pub fn validate_session(&self, token: &str) -> bool {
+        self.validate_session_for(token, "")
+    }
+
+    pub fn validate_session_for(&self, token: &str, agent: &str) -> bool {
         let now = SystemTime::now();
         let now_unix = unix_secs(now);
         let mut persist = false;
@@ -252,6 +256,10 @@ impl AuthState {
                 Some(session) if now < session.expires => {
                     if now_unix.saturating_sub(session.last_seen) >= 60 {
                         session.last_seen = now_unix;
+                        persist = true;
+                    }
+                    if (session.device.is_empty() || session.device == "Unknown device") && !agent.is_empty() {
+                        session.device = crate::signin_audit::device_label(agent);
                         persist = true;
                     }
                     true
@@ -625,7 +633,8 @@ impl AuthState {
     fn accept_request(&self, req: &Request) -> Accepted {
         let header = cookie_header(req);
         if let Some(token) = extract_cookie(header, SESSION_COOKIE_NAME) {
-            if self.validate_session(token) {
+            let agent = req.headers().get("user-agent").and_then(|value| value.to_str().ok()).unwrap_or("");
+            if self.validate_session_for(token, agent) {
                 return Accepted { allowed: true, cookie: None };
             }
         }

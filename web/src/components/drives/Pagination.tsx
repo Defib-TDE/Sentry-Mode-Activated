@@ -50,7 +50,7 @@ function Btn({ label, disabled, onClick, children }: BtnProps) {
       onClick={onClick}
       disabled={disabled}
       className={cn(
-        "rounded-md p-1 transition-colors",
+        "flex min-h-11 min-w-11 items-center justify-center rounded-md p-1 transition-colors",
         disabled
           ? "text-slate-700"
           : "text-slate-400 hover:bg-white/5 hover:text-slate-200",

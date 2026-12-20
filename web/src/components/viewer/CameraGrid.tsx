@@ -88,6 +88,7 @@ const CameraVideo = memo(function CameraVideo({ cam, slot, src, shown, register,
     <video
       ref={ref}
       data-cam={cam}
+      data-shown={shown ? "true" : "false"}
       muted
       playsInline
       preload="auto"
