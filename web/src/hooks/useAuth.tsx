@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useEffect, useRef, type ReactNode } from "react"
+import { videoIsLoading } from "@/lib/videoPriority"
 
 type AuthState = "loading" | "authenticated" | "unauthenticated"
 interface AuthContextValue {
@@ -26,6 +27,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let stopped = false
     const checkAuth = () => {
       if (stopped || mutating.current || activeCheck.current) return
+      if (videoIsLoading()) return
       const request = new AbortController()
       activeCheck.current = request
       const ticket = generation.current

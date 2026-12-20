@@ -371,6 +371,44 @@ fn wall_key(value: &str) -> Option<String> {
     (digits.len() >= 14).then(|| digits[..14].to_string())
 }
 
+fn drive_fingerprint(root: &std::path::Path) -> String {
+    let mut count = 0u64;
+    let mut newest = 0u64;
+    for day in enumerate_event_dirs(root) {
+        let dir = root.join(&day);
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            count += 1;
+            if let Ok(modified) = entry.metadata().and_then(|meta| meta.modified()) {
+                if let Ok(age) = modified.duration_since(std::time::UNIX_EPOCH) {
+                    newest = newest.max(age.as_secs());
+                }
+            }
+        }
+    }
+    format!("{count}-{newest}")
+}
+
+fn drive_cache_path() -> std::path::PathBuf {
+    std::path::PathBuf::from(sentryusb_config::mutable_dir()).join("sentryusb-drive-groups.json")
+}
+
+fn read_drive_cache(fingerprint: &str) -> Option<Vec<serde_json::Value>> {
+    let bytes = std::fs::read(drive_cache_path()).ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    if value.get("fingerprint").and_then(|v| v.as_str()) != Some(fingerprint) {
+        return None;
+    }
+    value.get("drives")?.as_array().cloned()
+}
+
+fn write_drive_cache(fingerprint: &str, drives: &[serde_json::Value]) {
+    let body = serde_json::json!({ "fingerprint": fingerprint, "drives": drives });
+    if let Ok(bytes) = serde_json::to_vec(&body) {
+        let _ = std::fs::write(drive_cache_path(), bytes);
+    }
+}
+
 /// Driving footage grouped into drives. A new drive starts after five minutes
 /// with no clip. Read-only: clips are not moved.
 pub async fn get_drive_clips(Query(params): Query<DriveClipParams>) -> (StatusCode, Json<serde_json::Value>) {
@@ -389,6 +427,10 @@ pub async fn get_drive_clips(Query(params): Query<DriveClipParams>) -> (StatusCo
         }
     }
     stamps.sort_by(|a, b| a.0.cmp(&b.0));
+    let fingerprint = drive_fingerprint(&root);
+    if let Some(cached) = read_drive_cache(&fingerprint) {
+        return page_drives(cached, &params);
+    }
     let mut drives = Vec::new();
     let mut current: Vec<(String, Vec<String>)> = Vec::new();
     let mut last: Option<i64> = None;
@@ -405,6 +447,11 @@ pub async fn get_drive_clips(Query(params): Query<DriveClipParams>) -> (StatusCo
     }
     if !current.is_empty() { drives.push(drive_entry(&current)); }
     drives.reverse();
+    write_drive_cache(&fingerprint, &drives);
+    page_drives(drives, &params)
+}
+
+fn page_drives(mut drives: Vec<serde_json::Value>, params: &DriveClipParams) -> (StatusCode, Json<serde_json::Value>) {
     if let Some(id) = params.id.as_deref() {
         let found = drives.into_iter().find(|drive| drive.get("id").and_then(|v| v.as_str()) == Some(id));
         return (StatusCode::OK, Json(serde_json::json!({ "drive": found })));

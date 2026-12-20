@@ -30,8 +30,9 @@ export function WifiManage() {
     setSignal(body.signal ?? null)
     setBand(body.band ?? null)
     setState(body.state ?? null)
-    setNetworks(body.networks ?? [])
     setSaved(body.saved ?? [])
+    const scanned = await fetch("/api/wifi/scan").then((res) => res.ok ? res.json() : null).catch(() => null) as { networks?: Net[] } | null
+    if (scanned?.networks) setNetworks(scanned.networks)
   }
 
   useEffect(() => { void load() }, [])

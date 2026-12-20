@@ -164,13 +164,13 @@ function SeekBar({ clock, before, total, durations, eventGlobal, eventTitle, mar
         dragging.current = true
         try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* not captured */ }
         want(e)
-        // A click goes straight there; a drag carries on from it.
-        pump(true)
+        // The thumb follows the pointer. The cameras move when the pointer lifts,
+        // so a drag does not start a load for every place it passes.
         if (timer.current === null) timer.current = setInterval(pump, SCRUB_CHECK_MS)
       }}
       onPointerMove={(e) => { if (dragging.current) want(e) }}
-      onPointerUp={() => { dragging.current = false; pump() }}
-      onPointerCancel={() => { dragging.current = false; pump() }}
+      onPointerUp={() => { dragging.current = false; pump(true) }}
+      onPointerCancel={() => { dragging.current = false; pump(true) }}
     >
       <div className="relative h-1 w-full rounded-full bg-white/15 transition-[height] group-hover:h-1.5 group-focus-visible:ring-2 group-focus-visible:ring-blue-400">
         <div className="h-full rounded-full bg-blue-500" style={{ width: `${percent}%` }} />

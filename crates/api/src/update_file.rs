@@ -1030,6 +1030,15 @@ mod tests {
     }
 
     #[test]
+    fn the_32d_label_is_accepted_by_the_old_installer_and_sorts_after_31d() {
+        assert!(accepted_by_d_only_installer("2026.50.32d"));
+        assert!(valid_version("2026.50.32d"));
+        assert!(crate::update::parse_semver("2026.50.32d").is_some());
+        assert!(crate::update::is_version_newer("2026.50.32d", "2026.50.31d"));
+        assert!(!crate::update::is_version_newer("2026.50.31d", "2026.50.32d"));
+    }
+
+    #[test]
     fn versions_an_update_file_may_carry() {
         for version in ["2026.49.5d", "v2026.49.5d", "2026.50.28e", "2026.49.5", "v2026.49.5", "v3.28.0-beta.1", "0.0.1"] {
             assert!(valid_version(version), "{version}");

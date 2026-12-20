@@ -186,6 +186,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/system/wifi-firmware/install", post(crate::wifi_firmware::install))
         .route("/api/system/wifi-firmware/rollback", post(crate::wifi_firmware::rollback))
         .route("/api/wifi/networks", get(crate::wifi_manage::networks))
+        .route("/api/wifi/scan", get(crate::wifi_manage::scan))
         .route("/api/wifi/switch", post(crate::wifi_manage::switch_network))
         .route("/api/wifi/forget", post(crate::wifi_manage::forget))
         .route("/api/wifi/edit", post(crate::wifi_manage::edit))

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react"
+import { videoIsLoading } from "@/lib/videoPriority"
 
 export type AwayModeKind = "manual" | "auto"
 
@@ -132,7 +133,7 @@ export function AwayModeProvider({ children }: { children: React.ReactNode }) {
     useEffect(() => {
         let mounted = true
         const requests = lastRefresh.current
-        const tick = () => { if (mounted) refresh() }
+        const tick = () => { if (mounted && !videoIsLoading()) refresh() }
         tick()
         const iv = setInterval(tick, 5000)
         return () => { mounted = false; clearInterval(iv); requests.id++ }
