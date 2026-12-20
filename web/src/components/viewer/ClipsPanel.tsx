@@ -10,6 +10,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   RecentClips: "Recent",
   SavedClips: "Saved",
   SentryClips: "Sentry",
+  Drives: "Drives",
 }
 
 interface ClipsPanelProps {

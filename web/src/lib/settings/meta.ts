@@ -189,6 +189,7 @@ export const SETTINGS_META: Record<string, SettingMeta> = {
   WEB_USERNAME: setup("security", "Web username", { secret: true }),
   WEB_PASSWORD: setup("security", "Web password", { secret: true }),
   analytics_opt_in: pref("security", "Device counting"),
+  SIGNIN_ALERTS: live("security", "Alert on a new sign-in device", { values: ON_OFF }),
 
   // ── System & Maintenance ──
   ENERGY_PAGE_ENABLED: live("system", "Energy page", { values: ON_OFF }),

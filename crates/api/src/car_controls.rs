@@ -60,6 +60,8 @@ pub fn parse_command(cmd: &CarCommand) -> Result<Verb, String> {
         "media_play" => wire("media-play".into(), false),
         "media_next" => wire("media-next".into(), false),
         "media_prev" => wire("media-prev".into(), false),
+        "media_volume_up" => wire("media-volume-up".into(), false),
+        "media_volume_down" => wire("media-volume-down".into(), false),
         "charge_start" => wire("charge-start".into(), false),
         "charge_stop" => wire("charge-stop".into(), false),
         "seat_heat" | "seat_cool" | "climate_keeper" | "cabin_overheat" | "auto_seat" | "set_charge_limit" | "set_charging_amps" => {

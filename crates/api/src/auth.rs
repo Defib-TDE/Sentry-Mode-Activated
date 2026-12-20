@@ -228,6 +228,49 @@ impl AuthState {
         false
     }
 
+    /// Sessions for the Security page. The full token stays on the server.
+    pub fn session_list(&self, current: &str) -> serde_json::Value {
+        let now = SystemTime::now();
+        let mut rows = Vec::new();
+        if let Ok(sessions) = self.inner.sessions.read() {
+            for (token, expiry) in sessions.iter() {
+                if now >= *expiry { continue; }
+                let prefix = crate::signin_audit::prefix(token);
+                let expires = expiry.duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+                rows.push(serde_json::json!({
+                    "session": prefix,
+                    "expires": expires,
+                    "current": token == current,
+                }));
+            }
+        }
+        serde_json::json!({ "sessions": rows })
+    }
+
+    pub fn revoke_prefix(&self, prefix: &str) -> bool {
+        let mut removed = false;
+        if let Ok(mut sessions) = self.inner.sessions.write() {
+            let keys: Vec<String> = sessions.keys().filter(|token| crate::signin_audit::prefix(token) == prefix).cloned().collect();
+            for key in keys {
+                sessions.remove(&key);
+                removed = true;
+            }
+        }
+        if removed { self.save_to_disk(); }
+        removed
+    }
+
+    pub fn revoke_others(&self, current: &str) -> usize {
+        let mut count = 0;
+        if let Ok(mut sessions) = self.inner.sessions.write() {
+            let keys: Vec<String> = sessions.keys().filter(|token| token.as_str() != current).cloned().collect();
+            count = keys.len();
+            for key in keys { sessions.remove(&key); }
+        }
+        if count > 0 { self.save_to_disk(); }
+        count
+    }
+
     /// Remove a session.
     pub fn remove_session(&self, token: &str) {
         if let Ok(mut sessions) = self.inner.sessions.write() {
@@ -830,10 +873,12 @@ pub async fn handle_login(
     match auth.check_login(&ip, &req.username, &req.password) {
         Ok(()) => {}
         Err(LoginRefusal::RateLimited) => {
+            crate::signin_audit::record("login_rate_limited", &ip, &label, "", false);
             return (StatusCode::TOO_MANY_REQUESTS, Json(serde_json::json!({ "error": RATE_LIMITED_MESSAGE })))
                 .into_response();
         }
         Err(LoginRefusal::WrongCredentials) => {
+            crate::signin_audit::record("login_failed", &ip, &label, "", false);
             return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": "Invalid username or password"}))).into_response();
         }
     }
@@ -841,7 +886,11 @@ pub async fn handle_login(
     if let Some(token) = extract_cookie(&existing, SESSION_COOKIE_NAME) {
         auth.remove_session(token);
     }
+    let before = auth.password_now();
     auth.upgrade_stored_password();
+    if !crate::password::is_hash(&before) && crate::password::is_hash(&auth.password_now()) {
+        crate::signin_audit::record("password_hash_upgrade", &ip, &label, "", false);
+    }
 
     let token = match auth.create_session() {
         Some(token) => token,
@@ -854,7 +903,9 @@ pub async fn handle_login(
     if let Ok(value) = session_cookie(&token, https).parse() {
         response.headers_mut().append(axum::http::header::SET_COOKIE, value);
     }
+    crate::signin_audit::record("login_ok", &ip, &label, &token, req.remember);
     if req.remember {
+        crate::signin_audit::record("remembered_device", &ip, &label, &token, true);
         if let Some(device) = auth.devices().issue(&label, crate::remembered::unix_now()) {
             if let Ok(value) = device_cookie(&device).parse() {
                 response.headers_mut().append(axum::http::header::SET_COOKIE, value);
@@ -876,6 +927,7 @@ pub async fn handle_logout(
         .unwrap_or("");
 
     if let Some(token) = extract_cookie(cookie_header, SESSION_COOKIE_NAME) {
+        crate::signin_audit::record("logout", "", "", token, false);
         auth.remove_session(token);
     }
     if let Some(token) = extract_cookie(cookie_header, crate::remembered::COOKIE_NAME) {

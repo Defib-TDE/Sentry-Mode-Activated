@@ -131,7 +131,9 @@ export function CarControls({
                             ? modeConfirmed(climate?.overheat, pending.expectText ?? "")
                             : pending.kind === "auto"
                               ? flagConfirmed(pending.seat === "fr" ? climate?.auto_seat?.fr : climate?.auto_seat?.fl, pending.expectOn)
-                              : false)
+                              : pending.kind === "volume"
+                                ? false
+                                : false)
   if (pending && matched) {
     setPending(null)
     setPhase("ask")
@@ -390,6 +392,10 @@ export function CarControls({
                   <button type="button" className="min-h-11 flex-1 rounded-full bg-white/10 text-sm text-slate-100" onClick={() => void sendNamed("media_prev")}>Previous</button>
                   <button type="button" className="min-h-11 flex-1 rounded-full text-sm font-semibold text-white" style={{ background: "var(--color-accent)" }} onClick={() => void sendNamed("media_play")}>Play or pause</button>
                   <button type="button" className="min-h-11 flex-1 rounded-full bg-white/10 text-sm text-slate-100" onClick={() => void sendNamed("media_next")}>Next</button>
+                </div>
+                <div className="mt-2 flex gap-2">
+                  <button type="button" className="min-h-11 flex-1 rounded-full bg-white/10 text-sm text-slate-100" onClick={() => void sendNamed("media_volume_down", undefined, undefined, () => beginWatch("volume", false))}>Quieter</button>
+                  <button type="button" className="min-h-11 flex-1 rounded-full bg-white/10 text-sm text-slate-100" onClick={() => void sendNamed("media_volume_up", undefined, undefined, () => beginWatch("volume", true))}>Louder</button>
                 </div>
                 {note && <p className="mt-3 text-sm text-slate-300">{note}</p>}
               </div>

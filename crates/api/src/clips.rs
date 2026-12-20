@@ -254,6 +254,57 @@ fn sentry_context_for(dir_name: &str) -> Option<serde_json::Value> {
     best.map(|(_, value)| value)
 }
 
+/// Driving footage grouped into drives. A new drive starts after five minutes
+/// with no clip. Read-only: clips are not moved.
+pub async fn get_drive_clips() -> (StatusCode, Json<serde_json::Value>) {
+    let root = std::path::Path::new(TESLACAM_DIR).join("RecentClips");
+    let mut stamps: Vec<(String, String, Vec<String>)> = Vec::new();
+    for day in enumerate_event_dirs(&root) {
+        let files = mp4_names(&root.join(&day));
+        let mut by_stamp: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        for file in files {
+            if let Some(stamp) = clip_stamp(&file) {
+                by_stamp.entry(stamp.to_string()).or_default().push(format!("{day}/{file}"));
+            }
+        }
+        for (stamp, files) in by_stamp {
+            stamps.push((stamp, day.clone(), files));
+        }
+    }
+    stamps.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut drives = Vec::new();
+    let mut current: Vec<(String, Vec<String>)> = Vec::new();
+    let mut last: Option<i64> = None;
+    for (stamp, _day, files) in stamps {
+        let ts = chrono::NaiveDateTime::parse_from_str(&stamp, "%Y-%m-%d_%H-%M-%S").ok().map(|t| t.and_utc().timestamp());
+        if let (Some(prev), Some(now)) = (last, ts) {
+            if now - prev > 5 * 60 && !current.is_empty() {
+                drives.push(drive_entry(&current));
+                current.clear();
+            }
+        }
+        current.push((stamp, files));
+        if ts.is_some() { last = ts; }
+    }
+    if !current.is_empty() { drives.push(drive_entry(&current)); }
+    drives.reverse();
+    (StatusCode::OK, Json(serde_json::json!({ "drives": drives })))
+}
+
+fn drive_entry(parts: &[(String, Vec<String>)]) -> serde_json::Value {
+    let start = parts.first().map(|p| p.0.clone()).unwrap_or_default();
+    let end = parts.last().map(|p| p.0.clone()).unwrap_or_default();
+    let files: Vec<String> = parts.iter().flat_map(|p| p.1.clone()).collect();
+    serde_json::json!({
+        "id": start,
+        "start": start,
+        "end": end,
+        "minutes": parts.len(),
+        "path": "/TeslaCam/RecentClips",
+        "files": files,
+    })
+}
+
 /// GET /api/clips?category=RecentClips&limit=20[&before=<date>]
 pub async fn get_clips(
     State(_s): State<AppState>,

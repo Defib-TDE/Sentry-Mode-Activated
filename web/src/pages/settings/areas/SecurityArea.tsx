@@ -1,6 +1,7 @@
 import { rowInputClass } from "@/components/settings/rows/rowInputClass"
 import { useEffect, useState } from "react"
 import { DataWeSendInfo, DeviceCountingInfo } from "@/components/settings/areas/security/privacyInfo"
+import { SignInAudit } from "@/components/settings/areas/security/SignInAudit"
 import { RowButton, RowError, RowSwitch, SettingRow, SettingsGroup } from "@/components/settings/rows/SettingsRows"
 import { SecretInput } from "@/components/setup/SecretInput"
 import { InfoButton } from "@/components/ui/InfoButton"
@@ -14,6 +15,7 @@ export default function SecurityArea() {
   return (
     <>
       <WebLoginGroup />
+      <SignInAudit />
       <RememberedDevices />
       <PrivacyGroup />
     </>

@@ -32,7 +32,7 @@ export default function Viewer() {
   const [groups, setGroups] = useState<ClipGroup[]>([])
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
-  const [category, setCategory] = useState("RecentClips")
+  const [category, setCategory] = useState(() => new URLSearchParams(window.location.search).get("drive") ? "Drives" : "RecentClips")
   const [selectedClip, setSelectedClip] = useState<ClipEntry | null>(null)
   const [panelOpen, setPanelOpen] = useState(true)
   const [metric, setMetric] = useState(false)
@@ -65,11 +65,15 @@ export default function Viewer() {
   useEffect(() => {
     const controller = new AbortController()
     const summary = category === "RecentClips" ? "&summary=1" : ""
-    fetch(`/api/clips?category=${category}&limit=${CLIPS_PAGE_SIZE}${summary}`, { signal: controller.signal })
+    const url = category === "Drives" ? "/api/clips/drives" : `/api/clips?category=${category}&limit=${CLIPS_PAGE_SIZE}${summary}`
+    fetch(url, { signal: controller.signal })
       .then((r) => r.json())
-      .then((data: ClipGroup[]) => {
+      .then((data: ClipGroup[] | { drives: { id: string; start: string; end: string; minutes: number; path: string; files: string[] }[] }) => {
         if (controller.signal.aborted) return
-        setGroups((prev) => [...prev.filter((g) => g.name !== category), ...data])
+        const groupsNext: ClipGroup[] = category === "Drives"
+          ? [{ name: "Drives", clips: ("drives" in data ? data.drives : []).map((drive) => ({ date: drive.start, path: drive.path, files: drive.files, minutes: drive.minutes })) }]
+          : data as ClipGroup[]
+        setGroups((prev) => [...prev.filter((g) => g.name !== category), ...groupsNext])
         setLoading(false)
       })
       .catch(() => { if (!controller.signal.aborted) setLoading(false) })
@@ -101,6 +105,13 @@ export default function Viewer() {
     setCategory(next)
     setSelectedClip(null)
   }
+
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get("drive")
+    if (!wanted || category !== "Drives" || loading) return
+    const clip = groups.find((g) => g.name === "Drives")?.clips.find((item) => item.date === wanted)
+    if (clip) void selectClip(clip)
+  }, [category, loading, groups])
 
   useEffect(() => {
     if (loading || selectedClip || autoOpened.current) return
@@ -221,7 +232,7 @@ export default function Viewer() {
       <ViewerHttp2Banner />
       {selectedClip && clipSets.length > 0 ? (
         <ClipPlayer
-          key={selectedClip.path}
+          key={`${selectedClip.path}:${selectedClip.date}`}
           clip={selectedClip}
           clipSets={clipSets}
           metric={metric}

@@ -2245,10 +2245,9 @@ fn note_tires(ts: i64, fl: Option<f64>, fr: Option<f64>, rl: Option<f64>, rr: Op
     });
 }
 
-fn persist(conn: &Connection, mut sample: Sample) {
-    // A street name is not kept on new rows. Older rows may still have one;
-    // the status API does not return it.
-    sample.location_name = None;
+fn persist(conn: &Connection, sample: Sample) {
+    // The place name is stored for Drives and Trips. Journald and
+    // /api/system/ble-latest-sample still drop it.
     let ts = sample.ts;
     let source = sample.source.clone();
     if let Err(e) = db::insert(conn, &sample) {
@@ -2698,6 +2697,24 @@ mod tests {
         assert!(keep_awake_active);
         assert!(!should_enter_quiet(false, true, false, false, keep_awake_active));
         assert!(!should_enter_quiet(true, false, false, false, keep_awake_active));
+    }
+
+    #[test]
+    fn persist_keeps_the_place_name_for_the_drive_list() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        sentryusb_drives::schema::migrate(&conn).unwrap();
+        persist(&conn, Sample {
+            ts: 1_700_000_100,
+            source: "state".into(),
+            location_name: Some("place".into()),
+            ..Sample::default()
+        });
+        let stored: Option<String> = conn
+            .query_row("SELECT location_name FROM telemetry_samples WHERE ts = 1_700_000_100", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(stored.as_deref(), Some("place"));
+        let logged = sentryusb_shell::redact_for_log("location_name=place");
+        assert!(!logged.contains("place"), "{logged}");
     }
 
     #[test]

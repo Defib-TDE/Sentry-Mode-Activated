@@ -10,7 +10,7 @@ use crate::actions::ActionPayload;
 use crate::proto::car_server::{
     Action, AutoSeatClimateAction, HvacClimateKeeperAction, HvacSeatCoolerActions,
     HvacSeatHeaterActions, HvacSetPreconditioningMaxAction, HvacSteeringWheelHeaterAction,
-    MediaNextTrack, MediaPlayAction, MediaPreviousTrack, SetCabinOverheatProtectionAction,
+    MediaNextTrack, MediaPlayAction, MediaPreviousTrack, MediaUpdateVolume, SetCabinOverheatProtectionAction,
     VehicleAction, VehicleControlFlashLightsAction, VehicleControlHonkHornAction,
     VehicleControlWindowAction, Void, action, auto_seat_climate_action,
     hvac_climate_keeper_action, hvac_seat_cooler_actions, hvac_seat_heater_actions, vehicle_action,
@@ -168,6 +168,12 @@ pub fn media_prev() -> ActionPayload {
     infotainment(vehicle_action::VehicleActionMsg::MediaPreviousTrack(MediaPreviousTrack {}))
 }
 
+pub fn media_volume(delta: i32) -> ActionPayload {
+    infotainment(vehicle_action::VehicleActionMsg::MediaUpdateVolume(MediaUpdateVolume {
+        media_volume: Some(crate::proto::car_server::media_update_volume::MediaVolume::VolumeDelta(delta)),
+    }))
+}
+
 fn closure(front: bool) -> ActionPayload {
     use crate::proto::vcsec::ClosureMoveTypeE;
     let open = ClosureMoveTypeE::ClosureMoveTypeOpen as i32;
@@ -230,6 +236,8 @@ pub fn parse_more(verb: &str) -> Result<Option<ActionPayload>> {
         "media-play" => Some(media_play()),
         "media-next" => Some(media_next()),
         "media-prev" => Some(media_prev()),
+        "media-volume-up" => Some(media_volume(1)),
+        "media-volume-down" => Some(media_volume(-1)),
         _ => None,
     })
 }
