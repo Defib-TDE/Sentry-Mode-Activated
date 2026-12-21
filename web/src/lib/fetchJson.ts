@@ -2,7 +2,6 @@
 export async function fetchJson<T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> {
   const response = await fetch(input, init)
   if (response.status === 401) {
-    window.dispatchEvent(new window.Event("sentryusb-unauthorized"))
     throw new Error("Authentication required")
   }
   if (!response.ok) throw new Error(`Request failed: ${response.status}`)

@@ -458,7 +458,7 @@ async fn accept_loop(
         let app = app.clone();
         tokio::spawn(async move {
             let Ok(tls) = acceptor.accept(stream).await else {
-                tracing::info!("viewer TLS handshake failed; the regular connection is unchanged");
+                crate::auth::log_viewer_handshake_failure(&peer.to_string());
                 return;
             };
             let io = hyper_util::rt::TokioIo::new(tls);

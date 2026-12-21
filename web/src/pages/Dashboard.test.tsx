@@ -85,6 +85,7 @@ test('dashboard keeps its last data on failure, reads server ETA, and never load
     assert.equal(container.querySelector('[aria-label="About archive controls unavailable"]'), null)
     rejectStatus = true
     await act(async () => win.document.dispatchEvent(new win.Event('visibilitychange')))
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 2500)) })
     assert.match(container.textContent, /Reconnecting · showing the last update/)
     assert.match(container.textContent, /985/)
     assert.match(container.textContent, /Archiving footage/)
