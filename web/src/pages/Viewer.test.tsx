@@ -198,3 +198,16 @@ test('Viewer shows no archiving notice when the Pi is idle', async () => {
     assert.ok(!container.textContent?.includes('archiving'))
   }) } finally { globalThis.fetch = oldFetch }
 })
+
+test('Viewer does not crash when the clip list is an error object', async () => {
+  const oldFetch = globalThis.fetch
+  globalThis.fetch = async input => {
+    const url = String(input)
+    if (url.startsWith('/api/clips?')) return Response.json({ error: 'Authentication required' })
+    return Response.json({})
+  }
+  try { await mount(async container => {
+    assert.ok(!container.textContent?.includes('Spread syntax'))
+    assert.ok(!container.textContent?.includes('Something went wrong'))
+  }) } finally { globalThis.fetch = oldFetch }
+})

@@ -85,7 +85,7 @@ function AppContent() {
   const [fixingSetup, setFixingSetup] = useState(false)
   // Boot ID when setup reported finished; the final reboot changes it.
   const finalBootIdRef = useRef<string | undefined>(undefined)
-  const { state: authState, login } = useAuth()
+  const { state: authState, login, retry } = useAuth()
 
   useEffect(() => {
     let cancelled = false
@@ -285,6 +285,18 @@ function AppContent() {
     return (
       <div className="flex h-screen items-center justify-center bg-slate-950">
         <div className="h-6 w-6 animate-spin rounded-full border-2 border-blue-500 border-t-transparent" />
+      </div>
+    )
+  }
+
+  if (authState === "unreachable") {
+    return (
+      <div className="flex h-screen items-center justify-center bg-slate-950 p-4">
+        <div className="flex w-full max-w-md flex-col items-center gap-4 rounded-2xl border border-white/10 bg-white/[0.03] p-8 text-center">
+          <h2 className="text-lg font-semibold text-slate-100">Could not check sign-in</h2>
+          <p className="text-sm text-slate-400">The Pi did not answer the sign-in check. Try again when the connection is back.</p>
+          <button type="button" onClick={retry} className="min-h-11 min-w-11 rounded-lg bg-blue-500/15 px-4 text-sm font-medium text-blue-400">Try again</button>
+        </div>
       </div>
     )
   }

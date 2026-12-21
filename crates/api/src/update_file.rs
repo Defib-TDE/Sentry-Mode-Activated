@@ -1084,6 +1084,15 @@ mod tests {
     }
 
     #[test]
+    fn the_37e_label_is_valid_and_sorts_after_37d_and_36d() {
+        assert!(valid_version("2026.50.37e"));
+        assert!(crate::update::parse_semver("2026.50.37e").is_some());
+        assert!(crate::update::is_version_newer("2026.50.37e", "2026.50.37d"));
+        assert!(crate::update::is_version_newer("2026.50.37e", "2026.50.36d"));
+        assert!(!crate::update::is_version_newer("2026.50.37d", "2026.50.37e"));
+    }
+
+    #[test]
     fn versions_an_update_file_may_carry() {
         for version in ["2026.49.5d", "v2026.49.5d", "2026.50.28e", "2026.49.5", "v2026.49.5", "v3.28.0-beta.1", "0.0.1"] {
             assert!(valid_version(version), "{version}");

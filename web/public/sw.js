@@ -1,5 +1,6 @@
-const SHELL = "sentryusb-shell-2026.50.37d"
+const SHELL = "sentryusb-shell-2026.50.37e"
 const APP = ["/", "/offline.html", "/manifest.webmanifest"]
+importScripts("/sw-fallback.js")
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(SHELL).then((cache) => cache.addAll(APP)).then(() => self.skipWaiting()))
@@ -21,7 +22,12 @@ self.addEventListener("fetch", (event) => {
   // API answers, including the sign-in check, must not be cached.
   if (url.pathname.startsWith("/api/")) return
   if (request.mode === "navigate") {
-    event.respondWith(fetch(request).catch(() => caches.match("/offline.html")))
+    event.respondWith(navigationResponse(request, {
+      fetch: (input, init) => fetch(input, init),
+      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      online: () => self.navigator.onLine !== false,
+      offlinePage: () => caches.match("/offline.html"),
+    }))
     return
   }
   event.respondWith(
