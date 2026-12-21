@@ -51,7 +51,7 @@ export default function DriveDetail() {
   const { drive, loading, error, saveTags } = useDriveDetail(id)
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+    <div className="mx-auto w-full min-w-0 max-w-6xl overflow-x-hidden px-4 py-6 sm:px-6 sm:py-8">
       <Link
         to="/trips"
         className="mb-4 inline-flex items-center gap-2 text-sm text-slate-400 hover:text-slate-200"
@@ -62,7 +62,7 @@ export default function DriveDetail() {
 
       {loading && (
         <div className="flex items-center justify-center gap-2 rounded-2xl border border-white/[0.06] bg-white/[0.025] p-10 text-sm text-slate-400">
-          <ProgressActivityIcon className="h-4 w-4 animate-spin" /> Loading drive…
+          <ProgressActivityIcon className="h-4 w-4 animate-spin" /> Loading trip…
         </div>
       )}
       {error && !loading && (
@@ -238,25 +238,27 @@ function DriveDetailContent({ drive, onSaveTags }: DriveDetailContentProps) {
         </div>
       )}
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      <div className="mt-4 grid min-w-0 gap-4 lg:grid-cols-2">
         {drive.endTime && (
-          <TripPlayer
-            startTime={drive.startTime}
-            endTime={drive.endTime}
-            seekPointMs={seekPointMs}
-            onTime={(seconds) => {
-              let best = 0
-              let bestDelta = Infinity
-              monoPoints.forEach((point, index) => {
-                const pointSec = point[2] > 1e12 ? point[2] / 1000 : point[2] / 1000
-                const delta = Math.abs(pointSec - seconds)
-                if (delta < bestDelta) { bestDelta = delta; best = index }
-              })
-              setIndex(best)
-            }}
-          />
+          <div className="min-w-0 max-w-full">
+            <TripPlayer
+              startTime={drive.startTime}
+              endTime={drive.endTime}
+              seekPointMs={seekPointMs}
+              onTime={(seconds) => {
+                let best = 0
+                let bestDelta = Infinity
+                monoPoints.forEach((point, index) => {
+                  const pointSec = point[2] > 1e12 ? point[2] / 1000 : point[2] / 1000
+                  const delta = Math.abs(pointSec - seconds)
+                  if (delta < bestDelta) { bestDelta = delta; best = index }
+                })
+                setIndex(best)
+              }}
+            />
+          </div>
         )}
-        <div className="relative">
+        <div className="relative min-w-0">
           <DriveMap
             points={monoPoints}
             fsdStates={monoFsdStates}

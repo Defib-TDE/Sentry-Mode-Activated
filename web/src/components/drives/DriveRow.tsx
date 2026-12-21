@@ -59,7 +59,7 @@ export function DriveRow({
         }
       }}
       className={cn(
-        "group relative flex cursor-pointer flex-col items-stretch gap-3 rounded-2xl border bg-white/[0.025] p-4 transition-all sm:flex-row sm:gap-4",
+        "group relative flex min-w-0 cursor-pointer flex-col items-stretch gap-3 rounded-2xl border bg-white/[0.025] p-4 transition-all sm:flex-row sm:flex-wrap sm:gap-4",
         selected
           ? "border-emerald-400/40 bg-emerald-400/[0.05]"
           : "border-white/[0.06] hover:border-emerald-400/30 hover:bg-white/[0.04]",
@@ -163,7 +163,7 @@ export function DriveRow({
         </div>
       </div>
       <button type="button" className="min-h-11 rounded-full bg-white/10 px-3 text-sm text-slate-100" onClick={(event) => { event.stopPropagation(); onPlayFootage?.(drive.startTime) }}>Play footage</button>
-      {playing && <div className="mt-3" onClick={(event) => event.stopPropagation()}><TripPlayer startTime={drive.startTime} endTime={drive.endTime} onClose={() => onPlayFootage?.(null)} /></div>}
+      {playing && <div className="mt-3 w-full min-w-0 max-w-full basis-full" onClick={(event) => event.stopPropagation()}><TripPlayer startTime={drive.startTime} endTime={drive.endTime} onClose={() => onPlayFootage?.(null)} /></div>}
     </div>
   )
 }

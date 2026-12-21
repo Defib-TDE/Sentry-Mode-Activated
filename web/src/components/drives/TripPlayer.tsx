@@ -92,11 +92,11 @@ export function TripPlayer({ startTime, endTime, seekPointMs, onTime, onClose }:
   }
 
   return (
-    <div ref={rootRef} data-trip-player="" className="w-full rounded-2xl border border-slate-700 bg-slate-950 p-3 text-slate-100">
-      <div className="mb-2 flex items-center justify-between gap-2">
+    <div ref={rootRef} data-trip-player="" className="w-full min-w-0 max-w-full overflow-hidden rounded-2xl border border-slate-700 bg-slate-950 p-3 text-slate-100">
+      <div className="mb-2 flex min-h-11 items-center justify-between gap-2">
         <h2 className="text-base font-semibold">Trip footage</h2>
         <div className="flex gap-2">
-          {src && <button type="button" className="min-h-11 rounded-full bg-white/10 px-3 text-sm" onClick={enterFullscreen}>Fullscreen</button>}
+          <button type="button" disabled={!src} className="min-h-11 rounded-full bg-white/10 px-3 text-sm disabled:opacity-40" onClick={enterFullscreen}>Fullscreen</button>
           {onClose && <button type="button" className="min-h-11 rounded-full bg-white/10 px-3 text-sm" onClick={onClose}>Close</button>}
         </div>
       </div>
@@ -123,20 +123,22 @@ export function TripPlayer({ startTime, endTime, seekPointMs, onTime, onClose }:
           />
         )}
       </div>
-      {drive && (
-        <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
-          {CAMERAS.map((cam) => (
-            <button key={cam} type="button" aria-pressed={camera === cam} className={`min-h-11 shrink-0 rounded-full px-3 text-xs ${camera === cam ? "bg-blue-500/30 text-blue-100" : "bg-white/10"}`} onClick={() => setCamera(cam)}>
-              {LABEL[cam]}
-            </button>
-          ))}
-        </div>
-      )}
-      {drive && (
-        <Link to={`/viewer?drive=${encodeURIComponent(drive.id)}`} className="mt-2 inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold text-white" style={{ background: "var(--color-accent)" }}>
-          See all cameras
-        </Link>
-      )}
+      <div className="mt-2 flex h-11 min-w-0 max-w-full gap-2 overflow-x-auto">
+        {CAMERAS.map((cam) => (
+          <button key={cam} type="button" disabled={!drive} aria-pressed={camera === cam} className={`min-h-11 shrink-0 rounded-full px-3 text-xs disabled:opacity-40 ${camera === cam ? "bg-blue-500/30 text-blue-100" : "bg-white/10"}`} onClick={() => setCamera(cam)}>
+            {LABEL[cam]}
+          </button>
+        ))}
+      </div>
+      <div className="mt-2 h-11">
+        {drive ? (
+          <Link to={`/viewer?drive=${encodeURIComponent(drive.id)}`} className="inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold text-white" style={{ background: "var(--color-accent)" }}>
+            See all cameras
+          </Link>
+        ) : (
+          <span className="inline-flex min-h-11 items-center rounded-full bg-white/10 px-4 text-sm text-slate-400">See all cameras</span>
+        )}
+      </div>
     </div>
   )
 }
