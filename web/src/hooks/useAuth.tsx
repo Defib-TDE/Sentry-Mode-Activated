@@ -1,16 +1,17 @@
 import { createContext, useContext, useState, useEffect, useRef, type ReactNode } from "react"
 import { videoIsLoading } from "@/lib/videoPriority"
 
-type AuthState = "loading" | "authenticated" | "unauthenticated"
+type AuthState = "loading" | "authenticated" | "unauthenticated" | "unreachable"
 interface AuthContextValue {
   state: AuthState
   authRequired: boolean
   login: (username: string, password: string, remember?: boolean) => Promise<string | null>
   logout: () => Promise<void>
+  retry: () => void
 }
 const AuthContext = createContext<AuthContextValue>({
   state: "loading", authRequired: false,
-  login: async () => null, logout: async () => {},
+  login: async () => null, logout: async () => {}, retry: () => {},
 })
 export function useAuth() { return useContext(AuthContext) }
 
@@ -21,6 +22,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const activeCheck = useRef<AbortController | null>(null)
   const mutating = useRef(false)
   const mounted = useRef(false)
+  const checkAuthRef = useRef<() => void>(() => {})
 
   useEffect(() => {
     mounted.current = true
@@ -43,11 +45,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setState(data.authenticated || !data.auth_required ? "authenticated" : "unauthenticated")
         })
         .catch(() => {
-          // API authorization still protects data during connectivity failures.
-          if (current()) setState("authenticated")
+          // A failed check is not a session. The first failure asks the user
+          // to retry; a later poll leaves the current screen as it is.
+          if (current()) setState((previous) => previous === "loading" ? "unreachable" : previous)
         })
         .finally(() => { if (activeCheck.current === request) activeCheck.current = null })
     }
+    checkAuthRef.current = () => { void checkAuth() }
+    const onUnauthorized = () => { if (!stopped) setState("unauthenticated") }
+    window.addEventListener("sentryusb-unauthorized", onUnauthorized)
     void checkAuth()
     const interval = setInterval(checkAuth, 10_000)
     return () => {
@@ -55,6 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       mounted.current = false
       activeCheck.current?.abort()
       activeCheck.current = null
+      window.removeEventListener("sentryusb-unauthorized", onUnauthorized)
       clearInterval(interval)
     }
   }, [])
@@ -90,5 +97,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally { if (generation.current === ticket) mutating.current = false }
   }
 
-  return <AuthContext.Provider value={{ state, authRequired, login, logout }}>{children}</AuthContext.Provider>
+  const retry = () => {
+    setState("loading")
+    checkAuthRef.current()
+  }
+
+  return <AuthContext.Provider value={{ state, authRequired, login, logout, retry }}>{children}</AuthContext.Provider>
 }

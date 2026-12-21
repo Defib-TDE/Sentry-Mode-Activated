@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { matchTripFootage } from "@/lib/tripFootage"
 import { footageOffset, segmentAt } from "@/lib/routeSeek"
+import { fetchJson } from "@/lib/fetchJson"
 
 interface DriveClip {
   id: string
@@ -40,8 +41,7 @@ export function TripPlayer({ startTime, endTime, seekPointMs, onTime, onClose }:
   useEffect(() => {
     let stop = false
     const query = new URLSearchParams({ match_start: startTime, match_end: endTime })
-    fetch(`/api/clips/drives?${query}`)
-      .then((res) => res.ok ? res.json() : null)
+    fetchJson<{ drive?: DriveClip | null } | null>(`/api/clips/drives?${query}`)
       .then((body: { drive?: DriveClip | null } | null) => {
         if (stop) return
         const match = body?.drive ? matchTripFootage([body.drive], startTime, endTime) : null

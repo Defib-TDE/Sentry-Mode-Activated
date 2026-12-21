@@ -8,9 +8,17 @@ import { useArchiving } from "@/hooks/useArchiving"
 import type { ClipSet } from "@/hooks/useClipPlayer"
 import type { ClipEntry, ClipGroup } from "@/lib/api"
 import { parseClipStamp, parseDriveTime } from "@/lib/clipTime"
+import { clipGroups, fetchJson } from "@/lib/fetchJson"
 
 function parseClipStampSafe(stamp: string): number {
   return parseClipStamp(stamp) ?? Number.NaN
+}
+
+function driveClips(data: unknown): ClipEntry[] {
+  const drives = data && typeof data === "object" && Array.isArray((data as { drives?: unknown }).drives)
+    ? (data as { drives: { start: string; end: string; minutes: number; driving_minutes?: number; parked?: boolean; path: string; files?: string[]; distance_mi?: number | null; markers?: ClipEntry["markers"]; thumb?: string }[] }).drives
+    : []
+  return drives.map((drive) => ({ date: drive.start, end: drive.end, path: drive.path, files: Array.isArray(drive.files) ? drive.files : [], minutes: drive.driving_minutes ?? drive.minutes, parked: drive.parked, distanceMi: drive.distance_mi, markers: drive.markers, thumb: drive.thumb }))
 }
 
 function driveListQuery(from: string, to: string, min: number): string {
@@ -85,13 +93,12 @@ export default function Viewer() {
     const summary = category === "RecentClips" ? "&summary=1" : ""
     const driveQuery = category === "Drives" ? driveListQuery(driveFrom, driveTo, driveMin) : ""
     const url = category === "Drives" ? `/api/clips/drives?${driveQuery}` : `/api/clips?category=${category}&limit=${CLIPS_PAGE_SIZE}${summary}`
-    fetch(url, { signal: controller.signal })
-      .then((r) => r.json())
-      .then((data: ClipGroup[] | { drives: { id: string; start: string; end: string; minutes: number; driving_minutes?: number; parked?: boolean; path: string; files: string[]; distance_mi?: number | null; markers?: ClipEntry["markers"]; thumb?: string }[] }) => {
+    fetchJson<unknown>(url, { signal: controller.signal })
+      .then((data) => {
         if (controller.signal.aborted) return
         const groupsNext: ClipGroup[] = category === "Drives"
-          ? [{ name: "Drives", hasMore: "hasMore" in data ? Boolean((data as { hasMore?: boolean }).hasMore) : false, clips: ("drives" in data ? data.drives : []).map((drive) => ({ date: drive.start, end: drive.end, path: drive.path, files: drive.files, minutes: drive.driving_minutes ?? drive.minutes, parked: drive.parked, distanceMi: drive.distance_mi, markers: drive.markers, thumb: drive.thumb })) }]
-          : data as ClipGroup[]
+          ? [{ name: "Drives", hasMore: Boolean(data && typeof data === "object" && "hasMore" in data && (data as { hasMore?: boolean }).hasMore), clips: driveClips(data) }]
+          : clipGroups(data) as ClipGroup[]
         setGroups((prev) => [...prev.filter((g) => g.name !== category), ...groupsNext])
         setLoading(false)
       })
@@ -108,12 +115,12 @@ export default function Viewer() {
     const url = category === "Drives"
       ? `/api/clips/drives?${driveListQuery(driveFrom, driveTo, driveMin)}&before=${encodeURIComponent(lastClip.date)}`
       : `/api/clips?category=${category}&limit=${CLIPS_PAGE_SIZE}&before=${encodeURIComponent(lastClip.date)}${summary}`
-    fetch(url)
-      .then((r) => r.json())
-      .then((data: ClipGroup[] | { drives: { start: string; end: string; minutes: number; driving_minutes?: number; parked?: boolean; path: string; files: string[]; distance_mi?: number | null; markers?: ClipEntry["markers"]; thumb?: string }[]; hasMore?: boolean }) => {
-        const more = category === "Drives" && "drives" in data
-          ? { name: "Drives", hasMore: Boolean(data.hasMore), clips: data.drives.map((drive) => ({ date: drive.start, end: drive.end, path: drive.path, files: drive.files, minutes: drive.driving_minutes ?? drive.minutes, parked: drive.parked, distanceMi: drive.distance_mi, markers: drive.markers, thumb: drive.thumb })) }
-          : (data as ClipGroup[]).find((g) => g.name === category)
+    fetchJson<unknown>(url)
+      .then((data) => {
+        const listed = category === "Drives"
+          ? { name: "Drives", hasMore: Boolean(data && typeof data === "object" && (data as { hasMore?: boolean }).hasMore), clips: driveClips(data) }
+          : clipGroups(data).find((g) => g.name === category)
+        const more = listed && Array.isArray(listed.clips) ? listed as ClipGroup : null
         if (more) {
           setGroups((prev) => prev.map((g) => (
             g.name === category ? { ...g, clips: [...g.clips, ...more.clips], hasMore: more.hasMore } : g
@@ -168,9 +175,8 @@ export default function Viewer() {
     let chosen = clip
     if (category === "RecentClips" && clip.files.length === 0) {
       try {
-        const res = await fetch(`/api/clips?category=RecentClips&day=${encodeURIComponent(clip.date)}`)
-        const data = (await res.json()) as ClipGroup[]
-        const full = data.find((g) => g.name === "RecentClips")?.clips[0]
+        const data = await fetchJson<unknown>(`/api/clips?category=RecentClips&day=${encodeURIComponent(clip.date)}`)
+        const full = (clipGroups(data).find((g) => g.name === "RecentClips")?.clips[0] ?? null) as ClipEntry | null
         if (full?.files?.length) {
           chosen = { ...clip, files: full.files }
           setGroups((prev) => prev.map((g) => (
@@ -262,7 +268,7 @@ export default function Viewer() {
         const next: Record<string, number> = {}
         for (const clip of drives) {
           const from = parseClipStampSafe(clip.date)
-          const match = (body?.drives ?? []).find((drive) => {
+          const match = (Array.isArray(body?.drives) ? body.drives : []).find((drive) => {
             const start = parseDriveTime(drive.startTime) ?? Number.NaN
             const end = parseDriveTime(drive.endTime) ?? Number.NaN
             return Number.isFinite(from) && Number.isFinite(start) && from <= end && from + (clip.minutes ?? 1) * 60_000 >= start
@@ -323,15 +329,19 @@ export default function Viewer() {
     url.searchParams.set("day", day)
     url.searchParams.delete("drive")
     window.history.pushState({}, "", url)
-    const res = await fetch(`/api/clips?category=RecentClips&day=${encodeURIComponent(day)}`)
-    const data = (await res.json()) as ClipGroup[]
-    const full = data.find((group) => group.name === "RecentClips")?.clips[0]
+    let data: unknown
+    try {
+      data = await fetchJson<unknown>(`/api/clips?category=RecentClips&day=${encodeURIComponent(day)}`)
+    } catch {
+      return
+    }
+    const full = (clipGroups(data).find((group) => group.name === "RecentClips")?.clips[0] ?? null) as ClipEntry | null
     if (!full) return
     setGroups((prev) => prev.map((group) => group.name !== "RecentClips" ? group : {
       ...group,
-      clips: group.clips.map((clip) => clip.date === day ? { ...clip, files: full.files, path: full.path } : clip),
+      clips: group.clips.map((clip) => clip.date === day ? { ...clip, files: Array.isArray(full.files) ? full.files : [], path: full.path } : clip),
     }))
-    setSelectedClip({ ...full, date: day })
+    setSelectedClip({ ...full, date: day, files: Array.isArray(full.files) ? full.files : [] })
     if (window.innerWidth < 768) setPanelOpen(false)
   }
 

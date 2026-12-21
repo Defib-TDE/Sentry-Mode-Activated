@@ -9,12 +9,15 @@
     main { max-width: 22rem; padding: 2rem; text-align: center; }
     h1 { font-size: 1.6rem; margin: 0 0 0.5rem; }
     p { color: #8a93a3; }
+    button { min-height: 44px; min-width: 44px; margin-top: 1rem; padding: 0 1.25rem; border: 0; border-radius: 999px; background: #3b82f6; color: white; font: inherit; font-weight: 600; }
   </style>
 </head>
 <body>
   <main>
     <h1>Pi not reachable</h1>
     <p>Sentry USB is not on this Wi-Fi right now. Stay on the home network or the Pi hotspot, then try again.</p>
+    <p>A certificate prompt or a brief Wi-Fi hiccup can also show this page.</p>
+    <button type="button" onclick="location.reload()">Try again</button>
   </main>
 </body>
 </html>
