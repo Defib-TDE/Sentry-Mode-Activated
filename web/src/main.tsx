@@ -1,6 +1,7 @@
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import { applyStoredAppearance } from "./lib/appearance"
+import { installUnauthorizedFetch } from "./lib/unauthorizedFetch"
 import "./index.css"
 
 // Cookie-authenticated changes must send this header. A page on another
@@ -13,6 +14,7 @@ window.fetch = (input, init) => {
   if (!headers.has("X-SentryUSB-Request")) headers.set("X-SentryUSB-Request", "1")
   return nativeFetch(input, { ...init, headers })
 }
+installUnauthorizedFetch()
 
 applyStoredAppearance()
 import App from "./App"

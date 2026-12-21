@@ -4,6 +4,7 @@ import { act, createElement } from "react"
 import { Window } from "happy-dom"
 import { AuthProvider, useAuth } from "../hooks/useAuth.tsx"
 import Viewer from "./Viewer.tsx"
+import { installUnauthorizedFetch } from "../lib/unauthorizedFetch"
 
 function Gate() {
   const { state } = useAuth()
@@ -26,6 +27,7 @@ test("a Viewer 401 shows sign-in and does not crash", async () => {
     if (url.startsWith("/api/clips")) return Response.json({ error: "Authentication required" }, { status: 401 })
     return Response.json({})
   }
+  installUnauthorizedFetch()
   const { createRoot } = await import("react-dom/client")
   const container = win.document.createElement("div")
   win.document.body.append(container)

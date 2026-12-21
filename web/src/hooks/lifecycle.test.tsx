@@ -38,6 +38,7 @@ const json = (body: unknown) => Response.json(body)
 test("abandoned auth checks cannot undo login or logout under StrictMode", async () => environment(async (container, root) => {
   const pending: (ReturnType<typeof deferred> & { signal: AbortSignal | null | undefined })[] = []
   globalThis.fetch = async (url, options) => {
+    if (String(url).endsWith("/login")) return json({ success: true })
     if (String(url).endsWith("/check")) {
       const request = { ...deferred(), signal: options?.signal }
       pending.push(request)
@@ -56,6 +57,7 @@ test("abandoned auth checks cannot undo login or logout under StrictMode", async
   assert.equal(pending.length, 2)
   assert.equal(pending[0].signal?.aborted, true)
   await act(async () => container.querySelectorAll("button")[0].click())
+  await act(async () => pending[2].resolve(json({ auth_required: true, authenticated: true })))
   assert.equal(container.querySelector("output")?.textContent, "authenticated")
   assert.equal(pending[1].signal?.aborted, true)
   await act(async () => pending[0].resolve(json({ auth_required: true, authenticated: false })))

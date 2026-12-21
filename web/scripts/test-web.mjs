@@ -7,7 +7,7 @@ function tests(directory) {
     return entry.isDirectory() ? tests(path) : /\.test\.tsx?$/.test(entry.name) ? [path] : []
   })
 }
-const result = spawnSync(process.execPath, ["--import", "tsx", "--test", ...tests("src").sort()], {
+const result = spawnSync(process.execPath, ["--import", "tsx", "--test", "--test-force-exit", ...tests("src").sort()], {
   stdio: "inherit",
 })
 if (result.error) console.error(result.error.message)

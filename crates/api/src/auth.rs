@@ -12,6 +12,15 @@ use serde_json;
 use tracing::{info, warn};
 
 const SESSION_COOKIE_NAME: &str = "sentryusb_session";
+static AUTH_FOR_LOG: std::sync::OnceLock<AuthState> = std::sync::OnceLock::new();
+
+pub fn remember_auth_for_log(auth: &AuthState) {
+    let _ = AUTH_FOR_LOG.set(auth.clone());
+}
+
+pub fn log_viewer_handshake_failure(peer: &str) {
+    rate_limited_log("tls", "handshake", &format!("viewer TLS handshake failed from {peer}; the regular connection is unchanged"));
+}
 const SESSION_TTL: Duration = Duration::from_secs(24 * 60 * 60); // 24 hours
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(60 * 60); // 1 hour
 
@@ -519,6 +528,7 @@ pub fn init_auth() -> AuthState {
 
     state.load_from_disk();
     state.start_cleanup_task();
+    remember_auth_for_log(&state);
     state
 }
 
@@ -605,7 +615,7 @@ pub async fn auth_middleware(
     let rotation = auth.accept_request(&req);
     if rotation.allowed {
         let mut response = next.run(req).await;
-        if let Some(cookie) = rotation.cookie {
+        for cookie in rotation.cookies {
             if let Ok(value) = cookie.parse() {
                 response.headers_mut().append(axum::http::header::SET_COOKIE, value);
             }
@@ -621,12 +631,13 @@ pub async fn auth_middleware(
         return next.run(req).await;
     }
 
+    log_unauthorized(&req);
     unauthorized()
 }
 
 struct Accepted {
     allowed: bool,
-    cookie: Option<String>,
+    cookies: Vec<String>,
 }
 
 impl AuthState {
@@ -635,17 +646,26 @@ impl AuthState {
         if let Some(token) = extract_cookie(header, SESSION_COOKIE_NAME) {
             let agent = req.headers().get("user-agent").and_then(|value| value.to_str().ok()).unwrap_or("");
             if self.validate_session_for(token, agent) {
-                return Accepted { allowed: true, cookie: None };
+                return Accepted { allowed: true, cookies: Vec::new() };
             }
         }
         if let Some(token) = extract_cookie(header, crate::remembered::COOKIE_NAME) {
             let now = crate::remembered::unix_now();
             if let Some((_id, rotated)) = self.devices().accept(token, now) {
-                let cookie = rotated.map(|token| device_cookie(&token));
-                return Accepted { allowed: true, cookie };
+                let mut cookies = Vec::new();
+                if let Some(token) = rotated {
+                    cookies.push(device_cookie(&token));
+                }
+                // A remembered device is signed in again, so give the browser
+                // a fresh session cookie instead of relying on the device cookie alone.
+                let agent = req.headers().get("user-agent").and_then(|value| value.to_str().ok()).unwrap_or("");
+                if let Some(session) = self.create_session_for(agent) {
+                    cookies.push(session_cookie(&session, request_is_https(req)));
+                }
+                return Accepted { allowed: true, cookies };
             }
         }
-        Accepted { allowed: false, cookie: None }
+        Accepted { allowed: false, cookies: Vec::new() }
     }
 }
 
@@ -805,11 +825,58 @@ fn request_is_https(req: &Request) -> bool {
 }
 
 fn session_cookie(token: &str, https: bool) -> String {
+    // Match the remembered-device cookie on HTTPS so one cookie is not kept
+    // while the other is dropped.
     let secure = if https { "; Secure" } else { "" };
     format!(
         "{SESSION_COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Strict{secure}; Max-Age={}",
         SESSION_TTL.as_secs()
     )
+}
+
+fn log_unauthorized(req: &Request) {
+    let header = cookie_header(req);
+    let session = extract_cookie(header, SESSION_COOKIE_NAME);
+    let device = extract_cookie(header, crate::remembered::COOKIE_NAME);
+    let agent = req.headers().get("user-agent").and_then(|value| value.to_str().ok()).unwrap_or("");
+    let session_valid = session.is_some_and(|token| AUTH_FOR_LOG.get().is_some_and(|auth| auth.validate_session_for(token, agent)));
+    let device_valid = device.is_some_and(|token| {
+        AUTH_FOR_LOG.get().is_some_and(|auth| auth.devices().id_for(token, crate::remembered::unix_now()).is_some())
+    });
+    let host = req.headers().get("host").and_then(|value| value.to_str().ok()).unwrap_or("");
+    let line = unauthorized_log_line(req.uri().path(), host, session.is_some(), session_valid, device.is_some(), device_valid);
+    rate_limited_log("401", req.uri().path(), &line);
+}
+
+fn unauthorized_log_line(path: &str, host: &str, session_present: bool, session_valid: bool, device_present: bool, device_valid: bool) -> String {
+    format!("auth 401 path={path} host={host} session_cookie={session_present} session_valid={session_valid} device_cookie={device_present} device_valid={device_valid}")
+}
+
+fn rate_limited_log(kind: &str, key: &str, line: &str) {
+    use std::sync::Mutex;
+    static LAST: Mutex<Option<HashMap<String, (std::time::Instant, u32)>>> = Mutex::new(None);
+    let mut guard = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let map = guard.get_or_insert_with(HashMap::new);
+    let slot = format!("{kind}:{key}");
+    let now = std::time::Instant::now();
+    match map.get_mut(&slot) {
+        Some((seen, skipped)) if now.duration_since(*seen) < Duration::from_secs(10) => {
+            *skipped += 1;
+        }
+        Some((seen, skipped)) => {
+            if *skipped > 0 {
+                info!("{line} repeated={skipped}");
+            } else {
+                info!("{line}");
+            }
+            *seen = now;
+            *skipped = 0;
+        }
+        None => {
+            info!("{line}");
+            map.insert(slot, (now, 0));
+        }
+    }
 }
 
 fn clear_cookie(name: &str) -> String {
@@ -1083,21 +1150,30 @@ fn append_cleared_cookies(response: &mut Response) {
 pub async fn handle_auth_check(
     axum::extract::State(auth): axum::extract::State<AuthState>,
     req: Request,
-) -> (StatusCode, Json<serde_json::Value>) {
+) -> Response {
     let auth_required = auth.auth_required();
     // Loopback is already trusted by the API gate. The page follows this
     // check, so a browser on this Pi must be told it is signed in or it
     // asks for a password the API is not requiring.
     let mut authenticated = !auth_required || is_loopback(&req);
 
+    let mut cookies = Vec::new();
     if auth_required && !authenticated {
-        authenticated = auth.accept_request(&req).allowed;
+        let accepted = auth.accept_request(&req);
+        authenticated = accepted.allowed;
+        cookies = accepted.cookies;
     }
 
-    (StatusCode::OK, Json(serde_json::json!({
+    let mut response = Json(serde_json::json!({
         "authenticated": authenticated,
         "auth_required": auth_required,
-    })))
+    })).into_response();
+    for cookie in cookies {
+        if let Ok(value) = cookie.parse() {
+            response.headers_mut().append(axum::http::header::SET_COOKIE, value);
+        }
+    }
+    response
 }
 
 #[cfg(test)]
@@ -1261,8 +1337,10 @@ mod media_gate_tests {
                 req.extensions_mut().insert(axum::extract::ConnectInfo::<std::net::SocketAddr>(
                     peer.parse().unwrap(),
                 ));
-                let (_, body) = handle_auth_check(axum::extract::State(auth), req).await;
-                body.0["authenticated"].as_bool().unwrap()
+                let response = handle_auth_check(axum::extract::State(auth), req).await;
+                let bytes = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+                let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                body["authenticated"].as_bool().unwrap()
             }
         };
         assert!(check("127.0.0.1:9", None).await);
@@ -1350,6 +1428,18 @@ mod media_gate_tests {
         assert_eq!(send("POST", "192.168.4.2:9", Some(cookie.clone()), false).await, StatusCode::FORBIDDEN);
         assert_eq!(send("POST", "192.168.4.2:9", Some(cookie), true).await, StatusCode::OK);
         assert_eq!(send("POST", "127.0.0.1:9", None, false).await, StatusCode::OK);
+    }
+
+    #[test]
+    fn unauthorized_diagnostics_never_include_cookie_values() {
+        let line = unauthorized_log_line("/api/drives", "sentryusb.local", true, false, true, true);
+        assert!(line.contains("path=/api/drives"));
+        assert!(line.contains("session_cookie=true"));
+        assert!(line.contains("device_cookie=true"));
+        assert!(!line.contains("sentryusb_session="));
+        assert!(!line.contains("sentryusb_device="));
+        let secret = "abc123secrettoken";
+        assert!(!line.contains(secret));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-const SHELL = "sentryusb-shell-2026.50.37e"
+const SHELL = "sentryusb-shell-2026.50.37f"
 const APP = ["/", "/offline.html", "/manifest.webmanifest"]
 importScripts("/sw-fallback.js")
 

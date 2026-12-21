@@ -212,14 +212,28 @@ export default function Dashboard() {
       if (pending.has("status")) return
       pending.add("status")
       try {
-        const data = await withDeadline(api.getStatus)
+        let data: PiStatus | null = null
+        let lastError: unknown = null
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            data = await withDeadline(api.getStatus)
+            break
+          } catch (error) {
+            lastError = error
+            const message = error instanceof Error ? error.message : ""
+            if (message.includes("401")) break
+            if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1000))
+          }
+        }
+        if (!data) throw lastError ?? new Error("status")
         if (!mounted) return
         setStatus(data)
         setLastUpdated(Date.now())
         setUptime(parseFloat(data.uptime))
         setError(null)
-      } catch {
-        if (mounted) setError("Unable to connect to Sentry USB")
+      } catch (error) {
+        const message = error instanceof Error ? error.message : ""
+        if (mounted && !message.includes("401")) setError("Unable to connect to Sentry USB")
       } finally { pending.delete("status") }
     }
 
@@ -469,6 +483,7 @@ export default function Dashboard() {
         <p className="mt-1 text-sm text-slate-600">
           Make sure the Sentry USB API server is running
         </p>
+        <button type="button" className="mt-4 min-h-11 min-w-11 rounded-lg bg-blue-500/15 px-4 text-sm font-medium text-blue-400" onClick={() => window.location.reload()}>Try again</button>
       </div>
     )
   }

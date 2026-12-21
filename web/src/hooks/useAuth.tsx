@@ -23,6 +23,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const mutating = useRef(false)
   const mounted = useRef(false)
   const checkAuthRef = useRef<() => void>(() => {})
+  const recheckTimer = useRef<number | null>(null)
 
   useEffect(() => {
     mounted.current = true
@@ -46,8 +47,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         })
         .catch(() => {
           // A failed check is not a session. The first failure asks the user
-          // to retry; a later poll leaves the current screen as it is.
-          if (current()) setState((previous) => previous === "loading" ? "unreachable" : previous)
+          // to retry; a later poll leaves the current screen as it is and
+          // tries again in a few seconds.
+          if (!current()) return
+          setState((previous) => previous === "loading" ? "unreachable" : previous)
+          if (recheckTimer.current != null) window.clearTimeout(recheckTimer.current)
+          recheckTimer.current = window.setTimeout(() => { if (!stopped) checkAuthRef.current() }, 3000)
         })
         .finally(() => { if (activeCheck.current === request) activeCheck.current = null })
     }
@@ -62,6 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       activeCheck.current?.abort()
       activeCheck.current = null
       window.removeEventListener("sentryusb-unauthorized", onUnauthorized)
+      if (recheckTimer.current != null) window.clearTimeout(recheckTimer.current)
       clearInterval(interval)
     }
   }, [])
@@ -81,8 +87,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify({ username, password, remember }),
       })
       if (response.ok) {
-        if (mounted.current && generation.current === ticket) setState("authenticated")
-        return null
+        const check = await fetch("/api/auth/check")
+        const data = check.ok ? await check.json() : null
+        if (data?.authenticated === true) {
+          if (mounted.current && generation.current === ticket) setState("authenticated")
+          return null
+        }
+        return "Sign-in didn't stick on this browser. Try again, or clear this site's cookies."
       }
       const data = await response.json()
       return data.error || "Invalid username or password"
